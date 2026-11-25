@@ -396,7 +396,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 11/20c(最初はいつも「このままでよい」)</p>
+    <p class="muted">版 11/25a(受け取るとコピーも)</p>
   </div>
 </dialog>
 
@@ -417,7 +417,7 @@
     <div class="relay-state" id="relayState"></div>
   </div>
   <div id="relayRecv" hidden>
-    <p class="muted">5分以内に送られたまとめが出ます。送った時刻と書き出しを確かめて受け取ってください。</p>
+    <p class="muted">5分以内に送られたまとめが出ます。送った時刻と書き出しを確かめて受け取ってください。受け取ると全部コピーもするので、そのままカルテに貼り付けられます。</p>
     <div id="relayList"></div>
     <div class="relay-state" id="relayRecvState"></div>
   </div>
@@ -1200,30 +1200,32 @@ $("rateWhy").onclick = (e) => {
 };
 $("rateMemo").addEventListener("input", () => setRate((r) => { r.memo = $("rateMemo").value; }));
 
-function toast(msg) {
+function toast(msg, ms = 1500) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 1500);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), ms);
 }
 
 // 古い方法でのコピー(クリップボードAPIが使えない環境向け)
 function copyFallback(text) {
   const t = document.createElement("textarea");
   t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
-  document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+  (document.querySelector("dialog[open]") || document.body).appendChild(t); t.select(); // 窓が開いている間は窓の外を選べない t.setSelectionRange(0, text.length);
   const ok = document.execCommand("copy");
   t.remove();
   return ok;
 }
 
 // 飾りのない文字だけをコピーする(貼った先に下線や色が付かないように)
-async function copy(text, label) {
-  let ok = false;
+async function clip(text) {
   try {
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }) })]);
-    ok = true;
+    return true;
   } catch {
-    try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = copyFallback(text); }
+    try { await navigator.clipboard.writeText(text); return true; } catch { return copyFallback(text); }
   }
+}
+async function copy(text, label) {
+  const ok = await clip(text);
   toast(ok ? `${label}をコピーしました` : "コピーできませんでした。欄を長押ししてコピーしてください");
   touchLast();
   if (ok) evLog("copies", { what: label });
@@ -1732,7 +1734,7 @@ async function relayRefresh() {
       const head = KEYS.map((k) => (sec[k] || "").replace(/〘|〙/g, "").trim()).find((t) => t && t !== "記載なし") || "";
       const div = document.createElement("div");
       div.className = "relay-item";
-      div.innerHTML = `<div class="ri-head"></div><div class="ri-text"></div><button class="main">受け取る</button>`;
+      div.innerHTML = `<div class="ri-head"></div><div class="ri-text"></div><button class="main">受け取ってコピー</button>`;
       div.querySelector(".ri-head").textContent = `${hm(p.at)} に送られたまとめ${p.device ? "(" + p.device + ")" : ""}`;
       div.querySelector(".ri-text").textContent = head.slice(0, 80);
       div.querySelector("button").onclick = (e) => relayTake(id, p, e.target);
@@ -1746,7 +1748,11 @@ async function relayRefresh() {
 async function relayTake(id, p, btn) {
   if (recording || busy || sending || queue.length || !lastStopped) { $("relayRecvState").textContent = "録音中・まとめ中は受け取れません"; return; }
   btn.disabled = true; btn.textContent = "受け取り中…";
+  // コピーは指で押した瞬間に始める(iPadは通信を待ったあとのコピーを断ることがある)。中身は一覧に出した分=受け取る分と同じ
+  const copying = clip(soapText(histPlain({ sections: p.sections })));
+  let copied = false;
   try {
+    copied = await Promise.race([copying, new Promise((r) => setTimeout(() => r(false), 2000))]); // コピーの返事がなくても受け取りは止めない
     const r = await relayApi({ action: "get", id });
     if (!r.data) throw new Error("ほかの端末で受け取られたか、5分が過ぎました");
     stopRelay();
@@ -1754,9 +1760,12 @@ async function relayTake(id, p, btn) {
     const h = { id: Date.now().toString(36), at: Date.now(), mode: p.mode, input: "", sections: p.sections, meta: p.meta, device: p.device || "", recv: 1 };
     if (Number(settings.keepDays)) saveHistory([h, ...loadHistory()]);
     $("relay").close();
-    openHistory(h, "受け取りました");
+    openHistory(h, copied ? "受け取って、コピーしました" : "受け取りました");
+    const left = checkItems.filter((l) => ckParse(l).done === undefined).length;
+    if (!copied) toast("受け取りました。コピーはできなかったので「全部コピー」を押してください", 4000);
+    else toast(left ? `受け取って、コピーしました(確認が残り${left}件。直したら「全部コピー」をもう一度)` : "受け取って、コピーしました。そのまま貼り付けられます", left ? 4000 : 2500);
   } catch (e) {
-    btn.disabled = false; btn.textContent = "受け取る"; $("relayRecvState").textContent = e.message;
+    btn.disabled = false; btn.textContent = "受け取ってコピー"; $("relayRecvState").textContent = e.message + (copied ? "(コピーはされています。貼る前に中身を確かめてください)" : "");
   }
 }
 $("openRelay").onclick = () => {
