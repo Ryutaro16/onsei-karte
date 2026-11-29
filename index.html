@@ -406,7 +406,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 11/29a(確認を問いの形に)</p>
+    <p class="muted">版 11/29b(意味が不明の項目は2つの道に)</p>
   </div>
 </dialog>
 
@@ -699,7 +699,7 @@ function showChecks() {
         ans = `<button class="main" data-a="seen">はい</button><button class="no" data-a="lineDel">いいえ(消す)</button><button data-a="more">直す</button>`;
       } else {
         ask = `<div class="ckq">本文に書き足すことはありますか?</div>`;
-        ans = `<button class="main" data-a="seen">ない</button><button data-a="more">ある(書き足す・直す)</button>`;
+        ans = `<button class="main" data-a="seen">ない</button><button data-a="more">ある(書き足す)</button>`;
       }
       if (c.ideas.length) acts += `<div class="ckmore-h">書きそうな文(押すと本文に入ります)</div>` + c.ideas.map((x) => `<button class="cand${tryOn && op.log && op.log.to === x ? " picked" : ""}" data-a="ideaGo" data-v="${esc(x)}">${esc(x)}</button>`).join("") + `<div style="width:100%"></div>`;
       if (tl && op && op.kind === "more") {
@@ -708,7 +708,8 @@ function showChecks() {
           + `<div style="display:flex;gap:6px;width:100%;order:-1;align-items:flex-end"><textarea class="fix" id="ckLineFix" rows="2" style="flex:1;font-size:16px;line-height:1.5;resize:vertical">${esc(lineTxt)}</textarea><button class="main" data-a="lineSave">決定</button></div>`;
       }
       else if (tl) acts += `<button data-a="lineEdit">自分で書く</button>`;
-      else acts += `<button data-a="note">書き足す</button><button data-a="pickEdit">行を選んで直す</button><button data-a="pickDel">行を選んで消す</button>`;
+      // 2026-11-29 行とつながらない項目は「書きそうな文」と「自分で書く」の2つだけ(行を選んで直す/消すは出さない=どの行も並んで迷うため)。足す場所は欄の最後の1つ
+      else if (!tryOn) acts += ckOwnBox(c);
       // 指している行に歯の番号がなければ、歯を足すボタンも出す(Sの行には出さない・2026-11-29)。項目そのものは済ませない
       if (tl && (!op || op.kind === "more")) acts += ckToothNeed(c);
       if (op && op.kind === "pickEdit") { stage += `<div class="lines">${ckLines(c.sec, "editPick")}</div>`; label = "直す行を選ぶ"; }
@@ -716,7 +717,7 @@ function showChecks() {
       if (op && op.kind === "tooth") { stage += ckChart(op.sel || []); label = "歯を選んで「決定」(この行の頭に入ります)"; }
       if (op && op.kind === "lineEdit" && t) { stage += ckIdeas(c, "ckLineFix") + `<div style="display:flex;gap:6px;width:100%"><input class="fix" id="ckLineFix" value="${esc(l.replace(/^\s*[・\-]\s*/, "").replace(/[〘〙]/g, ""))}"><button class="main" data-a="lineSave">決定</button></div>`; label = "書き換えて「決定」"; }
     }
-    if (op && (op.kind === "note" || op.kind === "noteLine")) { stage += ckNoteBox(c); label = op.kind === "noteLine" ? "後ろに足す行を選ぶ" : "書いて足し方を選ぶ"; }
+    if (op && (op.kind === "note" || op.kind === "noteLine")) { stage += ckNoteBox(c); label = "書いて「決定」"; }
     // まだ答えていないときは問いと答えだけ。「ちがう」「ある」などを押したら(=op あり)詳しいボタン
     const expanded = !!op;
     if (!expanded) acts = "";
@@ -732,7 +733,8 @@ function showChecks() {
     if (tryOn) acts = acts.replace(/<button[^>]*data-a="(note|pickEdit|pickDel|lineEdit|lineDel|edit|tooth|toothHere|sameTooth)"[^>]*>[^<]*<\/button>/g, "").replace(/<div class="sub" style="width:100%">この行に歯の番号がありません[^<]*<\/div>/, "");
     if (ckLastAdd && ckLastAdd.i === i && !tryOn) step = `${esc(ckLastAdd.tooth)} を足しました <button class="undo" data-a="addUndo" style="min-height:30px;padding:2px 10px;font-size:13px">↩ 元に戻す</button>` + (step ? "<br>" + step : "");
     const qa = ask ? ask + (expanded ? "" : `<div class="ckans">${ans}</div>`) : "";
-    if (expanded && op.kind === "more") acts += `<button data-a="less">← 戻る</button>`;
+    // 「← 戻る」は段の一番上に(迷ったら最初の問いへ戻れるように)
+    if (expanded && !tryOn && op.kind !== "edit") acts = `<button data-a="less">← 戻る(最初の問いへ)</button><div style="width:100%"></div>` + acts;
     put(c, `<div class="ck${sel ? " sel" : ""}" data-i="${i}">${sel ? '<span class="cknow">いまここ</span>' : ""}<div class="q" data-a="see">AIのメモ:${esc(ckShow(c.text))}</div>${qa}${step ? `<div class="ckstep">${step}</div>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}${decide}${stage ? `<div class="ckstage"><span class="cknext">${esc(label)}</span><div class="acts">${stage}</div></div>` : ""}</div>`);
   });
   // 上のまとめ:残り件数(欄ごと。押すとその欄の最初の残りへ)・押し方・説明
@@ -787,14 +789,16 @@ function ckIdeas(c, inputId) {
   if (!c.ideas.length) return "";
   return `<div class="sub" style="width:100%">書きそうな文(押すと下の欄に入ります)</div>` + c.ideas.map((x) => `<button class="cand" data-a="idea" data-to="${inputId}" data-v="${esc(x)}">${esc(x)}</button>`).join("");
 }
-// 書き足す:入れた文を、欄の最後に1行足すか、選んだ行の後ろに足す(2026-11-17 確認した以外に自由記載)
-function ckNoteBox(c) {
+// 自分で書く:欄の最後に1行足す(足す場所は1つ。2026-11-29。行の後ろに足したいときは、あとで本文を直接直す)
+function ckOwnBox(c) {
   const secs = c.sec ? [c.sec] : KEYS;
-  let h = ckIdeas(c, "ckNote") + `<div style="display:flex;gap:6px;width:100%"><input class="fix" id="ckNote" placeholder="書き足す内容(🎤で話してOK)" value="${esc((ckOpen && ckOpen.text) || "")}"></div>`;
-  h += secs.map((k) => `<button class="main" data-a="noteAdd" data-k="${k}">${k}の最後に1行足す</button>`).join("");
-  h += `<button data-a="noteLine">行を選んで後ろに足す</button>`;
-  if (ckOpen && ckOpen.kind === "noteLine") h += `<div class="sub" style="width:100%">後ろに足す行を選んでください</div><div class="lines">${ckLines(c.sec, "noteTo")}</div>`;
-  return h;
+  const btns = secs.map((k) => `<button class="main" data-a="noteAdd" data-k="${k}">${secs.length === 1 ? "決定" : k + "に足す"}</button>`).join("");
+  return `<div class="ckmore-h">自分で書く(🎤で話してOK)</div><div style="display:flex;gap:6px;width:100%;flex-wrap:wrap"><input class="fix" id="ckNote" placeholder="書き足す内容" value="${esc((ckOpen && ckOpen.text) || "")}">${btns}</div>`
+    + (secs.length === 1 ? `<div class="sub" style="width:100%;font-weight:400">決定で ${secs[0]} の最後に1行足します</div>` : "");
+}
+// 書き足す(歯の項目などから開く):書きそうな文はボタンの段に出ていないときだけここに出す(同じ候補を2回出さない)
+function ckNoteBox(c) {
+  return ckIdeas(c, "ckNote") + ckOwnBox(c);
 }
 // 足す行の候補(項目の欄。欄が分からなければ全部の欄)
 function ckLines(sec, act = "line", mainIfOne = false) {
