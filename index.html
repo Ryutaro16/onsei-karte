@@ -406,7 +406,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 11/29b(意味が不明の項目は2つの道に)</p>
+    <p class="muted">版 11/30a(目印のない項目も本文の行を囲う)</p>
   </div>
 </dialog>
 
@@ -599,7 +599,18 @@ function ckWhere(c) {
   if (c.word) { for (const k of KEYS) { const n = ckLinesOf(k).findIndex((l) => l.includes(`〘${c.word}〙`)); if (n >= 0) return [k, n]; } }
   const t = ckTargetLine(c);
   if (t) return t;
+  const g = ckGuessLine(c); // 目印がなくても、項目の文と同じ言葉がいちばん長く入っている行を囲う(囲うだけ。直す先には使わない)
+  if (g) return g;
   return c.sec ? [c.sec, -1] : null;
+}
+// 2026-11-30 項目の文と本文の行で、共通するいちばん長い言葉(5字以上)が1行だけで最長なら、その行
+function ckGuessLine(c) {
+  const src = ckShow(c.text).replace(/[〘〙「」『』]/g, "");
+  const lcs = (a, b) => { let best = 0; for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) { let n = 0; while (a[i + n] && a[i + n] === b[j + n]) n++; if (n > best) best = n; } return best; };
+  const rows = (c.sec ? [c.sec] : KEYS).flatMap((k) => ckLinesOf(k).map((l, n) => [k, n, lcs(src, l.replace(/[〘〙]/g, "").replace(/^[・\s]+/, ""))]));
+  rows.sort((a, b) => b[2] - a[2]);
+  if (!rows.length || rows[0][2] < 5 || (rows[1] && rows[1][2] === rows[0][2])) return null;
+  return [rows[0][0], rows[0][1]];
 }
 function ckLineOf(c) {
   const t = ckTargetLine(c); if (t) return t;
