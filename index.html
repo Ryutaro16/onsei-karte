@@ -226,6 +226,9 @@
   .tooth.flash { animation:toothFlash 1.4s ease-out; }
   @keyframes toothFlash { 0% { background:var(--ok); color:#fff; } 100% { background:transparent; } }
   .notice.tooth-warn { background:rgba(214,110,40,.08); border-color:rgba(214,110,40,.45); }
+  .notice.tooth-auto { border-color:var(--ok); border-left:4px solid var(--ok); }
+  .tooth-auto ul { list-style:none; padding:0; margin:4px 0; }
+  .tooth-auto button { min-height:36px; padding:4px 12px; font-size:15px; background:var(--card); color:var(--ink); border:1px solid var(--line); }
   .tooth-warn ul { list-style:none; padding:0; }
   .tooth-warn li { margin:6px 0; }
   .tooth-warn button { min-height:36px; padding:4px 12px; font-size:15px; margin-left:4px; background:var(--acc); color:var(--acc-ink); border-color:var(--acc); font-weight:700; }
@@ -333,6 +336,7 @@
     <div class="cmp" id="cmpBox" hidden></div>
     <div class="notice" id="checks" hidden></div>
     <div class="notice tooth-warn" id="toothWarn" hidden></div>
+    <div class="notice tooth-auto" id="toothAuto" hidden></div>
     <div class="soap" id="soap">
       <div class="ckin" data-k="" hidden></div>
       <div class="sec"><div class="k">S<button class="kcopy" data-copy="S">コピー</button></div><div class="body" data-k="S"></div></div>
@@ -406,7 +410,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 11/30a(目印のない項目も本文の行を囲う)</p>
+    <p class="muted">版 12/4a(歯の番号の自動直し・指示文の用語と次回予定)</p>
   </div>
 </dialog>
 
@@ -1061,6 +1065,7 @@ $("soap").addEventListener("click", (e) => {
 });
 
 function showResult(sections, meta) {
+  $("toothAuto").hidden = true; autoFix = null;
   checkItems = (sections.確認 || "").split("\n").map((l) => l.replace(/^\s*[・\-]\s*/, "").trim()).filter((l) => l && l !== "なし");
   for (const k of KEYS) {
     // 古い形(本文に【要確認】)が来たときも、本文からは外して確認欄に回す。
@@ -1333,6 +1338,7 @@ async function run(key, trigger = "ふつう") {
       c.runs.push({ at: Date.now(), key, label: data.label || "", actual: data.actual || "", trigger, style: data.style || settings.style, length: data.length || settings.length, input: text, raw: data.text, yen: data.yen, sec: data.sec, wait, tokens: data.tokens || null, promptVer: data.promptVer || "", stop: data.stop || "" });
     }
     showResult(sections, meta);
+    if (autoFixTeeth()) views[key].sections = curSections();
     putHistory();
     setStatus("できました。内容を確認してからコピーしてください");
     saveLast();
@@ -1623,6 +1629,61 @@ $("toothWarn").onclick = (e) => {
   const b = e.target.closest("[data-tfix]"); if (!b) return;
   const [from, to] = b.dataset.tfix.split("|");
   replaceTooth(from, to, null);
+};
+
+// ---- 歯の番号の自動直し(2026-12-04)。AIは使わない ----
+// まとめた直後に1回だけ。向き(右上・左上・右下・左下)だけが違う間違いを直す:
+//  ①同じ行に「右下7番」と文字があるのに記号が ┌7 → 7┐
+//  ②話した言葉に └5 が一度も出ず、向き違いの ┌5 だけが出ていて、まとめにも ┌5 がない → ┌5
+// 直したら緑の知らせと「元に戻す」を出す。番号そのものの間違い(└5→└4)は直さない(オレンジのまま)
+let autoFix = null;
+function autoFixTeeth() {
+  const spoken = spokenTeeth(input.value), before = Object.fromEntries(KEYS.map((k) => [k, getMarked(k)]));
+  const used = new Set(KEYS.flatMap((k) => (before[k].match(TOOTH_RE) || []).flatMap((t) => toothSingles(t))));
+  const mirror = (t, set) => ["UR", "UL", "LR", "LL"].map((q) => fmtTooth(q, toothNums(t))).find((c) => c !== t && toothSingles(c).every((x) => set.has(x)));
+  const list = [], d = /[1-8A-E]/;
+  for (const k of KEYS) {
+    let ch = false;
+    const out = before[k].split("\n").map((line) => {
+      const lt = spokenTeeth(line.replace(TOOTH_RE, " "));
+      return line.replace(TOOTH_RE, (t, off) => {
+        const singles = toothSingles(t);
+        let to = null, said = "";
+        if (lt.size && singles.some((x) => !lt.has(x)) && (to = mirror(t, lt))) said = lt.get(toothSingles(to)[0]);
+        else if (spoken.size && singles.every((x) => !spoken.has(x)) && (to = mirror(t, spoken)) && !toothSingles(to).some((x) => used.has(x))) said = spoken.get(toothSingles(to)[0]);
+        else return t;
+        ch = true;
+        const e = list.find((v) => v.from === t && v.to === to);
+        if (e) e.n++; else list.push({ from: t, to, said, n: 1 });
+        const prev = line[off - 1], next = line[off + t.length];
+        return (prev && d.test(prev) && d.test(to[0]) ? " " : "") + to + (next && d.test(next) && d.test(to.slice(-1)) ? " " : "");
+      });
+    });
+    if (ch) setBox(k, out.join("\n"));
+  }
+  if (!list.length) return false;
+  autoFix = { before, after: Object.fromEntries(KEYS.map((k) => [k, getMarked(k)])), list };
+  const tos = new Set(list.map((v) => v.to));
+  for (const s of allTeethSpans()) if (tos.has(s.textContent)) s.classList.add("flash");
+  const box = $("toothAuto");
+  box.innerHTML = `<b>歯の番号を自動で直しました(話した言葉に合わせました)</b><ul>` +
+    list.map((v) => `<li><b>${esc(v.from)} → ${esc(v.to)}</b>(${esc(toothName(v.to))}${v.n > 1 ? `・${v.n}か所` : ""})話した言葉は「${esc(v.said)}」</li>`).join("") +
+    `</ul><button data-autoundo>↩ 元に戻す</button>`;
+  box.hidden = false;
+  evLog("edits", { kind: "autoTooth", list: list.map(({ from, to, n }) => ({ from, to, n })) });
+  checkTeeth();
+  return true;
+}
+$("toothAuto").onclick = (e) => {
+  if (!e.target.closest("[data-autoundo]") || !autoFix) return;
+  const same = KEYS.every((k) => getMarked(k) === autoFix.after[k]);
+  if (same) for (const k of KEYS) setBox(k, autoFix.before[k]);
+  else for (const v of autoFix.list) replaceTooth(v.to, v.from, null); // 自動で直したあとに手で直していたら、その分は残す
+  evLog("edits", { kind: "autoToothUndo" });
+  autoFix = null; $("toothAuto").hidden = true;
+  if (shownKey && views[shownKey]) views[shownKey].sections = curSections();
+  checkTeeth(); saveLast();
+  toast("歯の番号を元に戻しました");
 };
 
 // 歯の番号を入れ替える。only={k, idx} ならその1か所だけ、null なら同じ歯式を全部
