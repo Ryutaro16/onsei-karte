@@ -241,6 +241,14 @@
   .tp-opts button small { font-size:12px; color:var(--sub); }
   .tp-opts button.said { border:2px solid #d0632a; }
   .tp-opts button.said small { color:#d0632a; font-weight:700; }
+  .tp-spoken { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; } .tp-spoken .h { width:100%; font-size:12px; color:var(--sub); }
+  .tp-spoken button { min-height:36px; padding:2px 10px; font-size:17px; border:2px solid #d0632a; }
+  .ckbulk { margin-top:6px; min-height:34px; padding:2px 12px; font-size:13px; }
+  .phrasebar { margin:6px 0 0; font-size:13px; color:var(--sub); } .phrasebar .acts { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+  .phrasebar button { min-height:32px; padding:2px 10px; font-size:13px; }
+  .recmeter { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:6px 0 2px; } .recmeter i { display:block; height:100%; width:0; background:var(--ok); transition:width .1s; }
+  .recmeter.quiet i { background:var(--sub); }
+  .body.flashsec { animation:toothFlash 1.2s ease-out; }
   .tp-row { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; margin:8px 0 4px; }
   details.rate { margin:14px 0 0; padding:8px 12px; border:1px solid var(--line); border-radius:12px; font-size:13px; color:var(--sub); background:var(--card); }
   details.rate > summary { cursor:pointer; list-style:none; color:var(--ink); font-size:14px; }
@@ -316,6 +324,7 @@
       <button id="cancelRec" hidden>やめる</button>
       <button id="retryBtn" hidden>文字起こしをやり直す</button>
     </div>
+    <div class="recmeter" id="recMeter" hidden><i></i></div>
     <div id="recStatus" class="hint"></div>
   </div>
 
@@ -350,6 +359,7 @@
       <div class="sec"><div class="k">P<button class="kcopy" data-copy="P">コピー</button></div><div class="body" data-k="P"></div></div>
       <div class="ckin" data-k="P" hidden></div>
     </div>
+    <div class="phrasebar" id="phraseBar"></div>
     <div class="meta" id="meta"></div>
     <div class="row-btns copybar">
       <button class="main" id="copyAll">全部コピー</button>
@@ -380,6 +390,15 @@
   <select id="aiLength"><option value="short">短め(大事な事実だけ)</option><option value="normal">ふつう</option><option value="long">詳しく(説明・指導も細かく)</option></select>
   <label for="ckTapPick">確認欄のボタンの押し方</label>
   <select id="ckTapPick"><option value="two">確かめて決定(仮に入れて「決定」)</option><option value="one">1回で決定(違ったら「やり直す」)</option></select>
+  <label for="phrases">よく使う文(1行に1つ)</label>
+  <div class="lab-note">まとめの下のボタンでPに足せます。確認欄の「自分で書く」にも出ます</div>
+  <textarea id="phrases" rows="5" style="width:100%;font-size:16px"></textarea>
+  <div class="sgrp">録音</div>
+  <label class="ailine" style="font-size:15px;color:inherit"><input type="checkbox" class="aiswitch" id="autoRunOn" role="switch"><span>止めたら自動でまとめる</span></label>
+  <label class="ailine" style="font-size:15px;color:inherit"><input type="checkbox" class="aiswitch" id="skipQuietOn" role="switch"><span>静かな所を飛ばして録る(文字起こし代の節約・試し)</span></label>
+  <div class="lab-note">話していない間は録音を一時停止します。言葉の頭が切れることがあれば、オフに</div>
+  <label class="ailine" style="font-size:15px;color:inherit"><input type="checkbox" class="aiswitch" id="overlapOn" role="switch"><span>区切りを3秒重ねる(区切り目の聞き落としを防ぐ・試し)</span></label>
+  <div class="lab-note">文字起こし代が約5%増えます。重なった文字は自動で消します</div>
   <div class="sgrp">この端末</div>
   <label for="keepDays">まとめの履歴を残す期間</label>
   <div class="lab-note">共用の端末は「残さない」「その日だけ」も選べます</div>
@@ -412,7 +431,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/4b(まとめ方にシンプル版)</p>
+    <p class="muted">版 12/4c(まとめて済ませる・よく使う文・録音の改良)</p>
   </div>
 </dialog>
 
@@ -445,6 +464,7 @@
   <b id="tpTitle" tabindex="-1" autofocus style="outline:none"></b>
   <div class="muted" id="tpSaid"></div>
   <div class="tp-opts" id="tpOpts"></div>
+  <div class="tp-spoken" id="tpSpoken"></div>
   <div class="tp-row">
     <div class="seg" id="tpScope"><button data-v="all" class="on">同じ歯をぜんぶ</button><button data-v="one">ここだけ</button></div>
     <div class="seg" id="tpKind"><button data-v="perm" class="on">永久歯</button><button data-v="baby">乳歯</button></div>
@@ -759,6 +779,7 @@ function showChecks() {
   const chips = ["", "S", "O", "A", "P"].filter((k) => leftOf(k)).map((k) => `<button data-a="goSec" data-k="${k}">${k || "全体"} ${leftOf(k)}件</button>`).join("");
   box.innerHTML = `<b>貼る前の確認</b> <span class="legend">${left ? `残り${left}件(全${checkItems.length}件)` : `✓ ${checkItems.length}件すべて済み`}</span>
     ${chips ? `<div class="ckhead"><span class="ckchips">${chips}</span><span class="legend">押すとその欄の確認へ</span></div>` : ""}
+    ${ckBulkCount() ? `<button class="ckbulk" data-a="bulk">残り${ckBulkCount()}件を全部このまま(黄色の言葉は残す)</button>` : ""}
     <div class="cklegend"><i style="background:var(--guess)"></i>AIが推測した言葉 <i style="border:2px solid var(--gold-line)"></i>いま見ている所 <i style="border:2px solid var(--ok);background:var(--ok-soft)"></i>仮に入れた行</div>
     <details class="help"><summary>くわしい見方</summary><p>確認は各欄(S・O・A・P)の本文のすぐ下にあります。項目をさわると開き、ボタンで直せます。本文が変わるボタンは、押すと本文に仮に入り(緑)、「決定」で決まります。違ったら「元に戻す」。決めたあとも「やり直す」で戻せます。確認と色はコピーには入りません。押し方(確かめて決定/1回で決定)は設定で変えられます。</p></details>`;
   const ca = $("copyAll"); if (ca) ca.innerHTML = left ? `全部コピー<small>確認 残り${left}件</small>` : "全部コピー";
@@ -806,11 +827,31 @@ function ckIdeas(c, inputId) {
   if (!c.ideas.length) return "";
   return `<div class="sub" style="width:100%">書きそうな文(押すと下の欄に入ります)</div>` + c.ideas.map((x) => `<button class="cand" data-a="idea" data-to="${inputId}" data-v="${esc(x)}">${esc(x)}</button>`).join("");
 }
+// 2026-12-04 よく使う文(先生が自分で決める。⚙設定。初期値は一般的な文だけ)
+const PHRASES_DEFAULT = ["患者は同意", "次回 経過観察", "次回予定は未定", "仮歯で様子見", "次回 印象採得", "保険で実施を希望", "自費の説明を希望"];
+const phraseList = () => (Array.isArray(settings.phrases) && settings.phrases.length ? settings.phrases : PHRASES_DEFAULT);
+const phraseChips = (inputId) => `<div class="ckmore-h">よく使う文(押すと下の欄に入ります)</div>` + phraseList().map((x) => `<button class="cand" data-a="idea" data-to="${inputId}" data-v="${esc(x)}">${esc(x)}</button>`).join("") + `<div style="width:100%"></div>`;
+function renderPhraseBar() {
+  const el = $("phraseBar"); if (!el) return;
+  el.innerHTML = `よく使う文をPの最後に足す<div class="acts">` + phraseList().map((x) => `<button data-phrase="${esc(x)}">＋${esc(x)}</button>`).join("") + `</div>`;
+}
+$("phraseBar").onclick = (e) => {
+  const b = e.target.closest("[data-phrase]"); if (!b || $("result").hidden) return;
+  ckTryCancel();
+  const v = getMarked("P").trim(), t = b.dataset.phrase;
+  setBox("P", !v || v === "記載なし" || v === "・記載なし" ? "・" + t : v + "\n・" + t);
+  boxes.P.classList.add("flashsec"); setTimeout(() => boxes.P.classList.remove("flashsec"), 1200);
+  evLog("edits", { kind: "phrase", to: t });
+  if (shownKey && views[shownKey]) views[shownKey].sections = curSections();
+  checkTeeth(); saveLast(); showChecks();
+  toast(`Pに「${t}」を足しました`);
+};
+renderPhraseBar();
 // 自分で書く:欄の最後に1行足す(足す場所は1つ。2026-11-29。行の後ろに足したいときは、あとで本文を直接直す)
 function ckOwnBox(c) {
   const secs = c.sec ? [c.sec] : KEYS;
   const btns = secs.map((k) => `<button class="main" data-a="noteAdd" data-k="${k}">${secs.length === 1 ? "決定" : k + "に足す"}</button>`).join("");
-  return `<div class="ckmore-h">自分で書く(🎤で話してOK)</div><div style="display:flex;gap:6px;width:100%;flex-wrap:wrap"><input class="fix" id="ckNote" placeholder="書き足す内容" value="${esc((ckOpen && ckOpen.text) || "")}">${btns}</div>`
+  return phraseChips("ckNote") + `<div class="ckmore-h">自分で書く(🎤で話してOK)</div><div style="display:flex;gap:6px;width:100%;flex-wrap:wrap"><input class="fix" id="ckNote" placeholder="書き足す内容" value="${esc((ckOpen && ckOpen.text) || "")}">${btns}</div>`
     + (secs.length === 1 ? `<div class="sub" style="width:100%;font-weight:400">決定で ${secs[0]} の最後に1行足します</div>` : "");
 }
 // 書き足す(歯の項目などから開く):書きそうな文はボタンの段に出ていないときだけここに出す(同じ候補を2回出さない)
@@ -865,6 +906,22 @@ function ckAppendLine(k, text) {
   if (!v || v === "記載なし" || v === "・記載なし") { setBox(k, "・" + text); return { k, n: 0, old: v || "記載なし" }; }
   setBox(k, v + "\n・" + text);
   return { k, n: v.split("\n").length, old: null };
+}
+// 2026-12-04 残りをまとめて済ませる。本文は変えない。黄色の言葉の項目(推測した言葉)は1つずつ見てほしいので残す
+const ckBulkable = (c) => c.done === undefined && !(c.word && hasMark(c.word));
+const ckBulkCount = () => checkItems.filter((l) => ckBulkable(ckParse(l))).length;
+function ckBulk() {
+  ckTryCancel(); ckOpen = null; ckLastAdd = null;
+  let n = 0;
+  checkItems.forEach((l, i) => {
+    const c = ckParse(l); if (!ckBulkable(c)) return;
+    const label = c.tooth ? "歯の番号は入れない" : ckTargetLine(c) ? "このまま" : "本文に書かない";
+    checkItems[i] = l.replace(/\s*\{(済|戻)[:：][^}]*\}/g, "") + ` {済:${label}}`;
+    if (evCase) (evCase.checks = evCase.checks || []).push({ at: Date.now(), key: shownKey, item: ckText(i), act: "bulk" });
+    n++;
+  });
+  ckSel = ckNext(-1); saveLast(); showChecks();
+  toast(`${n}件をこのままにしました(1つずつ「やり直す」で戻せます)`);
 }
 function ckDone(i, label, log, undo) {
   checkItems[i] = checkItems[i].replace(/\s*\{(済|戻)[:：][^}]*\}/g, "") + ` {済:${label}}` + (undo ? ` {戻:${undo.k}|${undo.n}|${undo.old == null ? "-" : (undo.ins ? "+" : "") + encodeURIComponent(undo.old)}}` : "");
@@ -955,6 +1012,7 @@ $("result").addEventListener("click", (e) => {
     if (i >= 0) { ckTryCancel(); ckSel = i; ckOpen = null; showChecks(); document.querySelector(`.ck[data-i="${i}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); }
     return;
   }
+  if (a === "bulk") { ckBulk(); return; }
   const el = b.closest(".ck"); if (!el) return;
   const i = +el.dataset.i, c = ckParse(checkItems[i]);
   if (a === "see") { ckSel = ckSel === i && !ckOpen ? -1 : i; if (ckOpen && ckOpen.i !== i) { ckTryCancel(); ckOpen = null; } showChecks(); ckScrollToSel(); return; }
@@ -1396,7 +1454,7 @@ function pickType() {
 const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 function recInfo(extra = "") {
   const parts = [];
-  if (recording) parts.push(`● 録音中 ${mmss(Date.now() - recStart)}`);
+  if (recording) parts.push(`● 録音中 ${mmss(Date.now() - recStart)}` + (quietMs() >= 1000 ? `(静かな所 ${Math.round(quietMs() / 1000)}秒 飛ばした)` : ""));
   if (doneCount) parts.push(`文字にした区切り ${doneCount}本`);
   if (sending || queue.length || !lastStopped) parts.push(`文字起こし中…`);
   if (failed.length) parts.push(`失敗 ${failed.length}本`);
@@ -1408,18 +1466,26 @@ async function keepAwake() {
 }
 document.addEventListener("visibilitychange", () => { if (recording && document.visibilityState === "visible") keepAwake(); });
 
-function startSegment() {
+let segSeq = 0;
+const pendingSegs = new Set(); // まだ停止の知らせが来ていない区切り(重ねたとき、前の区切りより先に後ろを送らないため)
+function startSegment(overlapped = false) {
   const type = pickType();
   const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
   const parts = [];
+  r.seq = ++segSeq; r.ov = overlapped; pendingSegs.add(r.seq);
   r.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
   r.onstop = () => {
     // 見張りの時間切れのあとに届いた最後の区切りは、もうまとめに入れない(まとめの後に文が増えないように)
-    if (r.late) return;
+    pendingSegs.delete(r.seq);
+    if (r.pausedAt) { quietTotal += Date.now() - r.pausedAt; r.pausedAt = 0; }
+    if (r.late) { sendQueue(); return; }
     // 止めるボタンで止めたときは、これが最後の区切り(1分ごとの区切りでは recording のまま)
     // マイクは最後の区切りが届いてから切る(先に切ると iPhone で停止の知らせが大きく遅れることがある・2026-11-15 76秒遅れを確認)
     if (r.final) { lastStopped = true; clearTimeout(stopWatch); stopTracks(r.stream); }
-    if (parts.length && !r.discard) { queue.push(new Blob(parts, { type: r.mimeType || type })); sendQueue(); } else { recInfo(); maybeSummarize(); }
+    if (parts.length && !r.discard) {
+      const blob = new Blob(parts, { type: r.mimeType || type }); blob.seq = r.seq; blob.ov = r.ov;
+      queue.push(blob); queue.sort((x, y) => x.seq - y.seq); sendQueue();
+    } else { sendQueue(); recInfo(); maybeSummarize(); }
   };
   r.start();
   recorder = r;
@@ -1437,15 +1503,62 @@ async function startRecording() {
   $("recBox").hidden = false; $("cancelRec").hidden = false;
   $("recBtn").textContent = "■ 止める"; $("recBtn").classList.add("on");
   $("run").disabled = true; setStatus("");
+  quietTotal = 0; startMeter(stream);
   startSegment();
-  segTimer = setInterval(() => { recorder.stop(); startSegment(); }, SEGMENT_MS);
+  segTimer = setInterval(rotateSegment, SEGMENT_MS);
   clock = setInterval(() => recInfo(), 1000);
   keepAwake(); recInfo();
 }
 
+// 1分ごとの区切り。2026-12-04 「区切りを重ねる」がオンなら、次の区切りを先に始めて、前の区切りを3秒後に止める
+let prevRec = null;
+function rotateSegment() {
+  const old = recorder;
+  if (settings.overlap && old && old.state === "recording") {
+    startSegment(true); prevRec = old;
+    setTimeout(() => { if (old.state !== "inactive") { try { old.stop(); } catch {} } if (prevRec === old) prevRec = null; }, 3000);
+  } else { try { old.stop(); } catch {} startSegment(); }
+}
+
+// ---- 2026-12-04 録音の音量の目安・静かな所を飛ばす(MediaRecorder を一時停止する) ----
+var meterCtx = null, meterTimer = null, quietSince = 0, noiseLv = 0.004, quietTotal = 0; // var:読み込みの途中に recInfo から呼ばれても困らないように
+function quietMs() { return (quietTotal || 0) + (typeof recorder !== "undefined" && recorder && recorder.pausedAt ? Date.now() - recorder.pausedAt : 0); }
+function startMeter(st) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    meterCtx = new AC(); meterCtx.resume?.();
+    const an = meterCtx.createAnalyser(); an.fftSize = 1024;
+    meterCtx.createMediaStreamSource(st).connect(an);
+    const buf = new Uint8Array(an.fftSize), bar = $("recMeter");
+    bar.hidden = false; quietSince = 0; noiseLv = 0.004;
+    meterTimer = setInterval(() => {
+      an.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) { const x = (v - 128) / 128; sum += x * x; }
+      const rms = Math.sqrt(sum / buf.length);
+      // まわりの音の大きさ(下がるときは早く、上がるときはゆっくり追う)。その2.5倍より大きければ「話している」
+      noiseLv = rms < noiseLv ? noiseLv * 0.8 + rms * 0.2 : noiseLv * 0.997 + rms * 0.003;
+      const loud = rms > Math.max(0.006, noiseLv * 2.5);
+      bar.firstChild.style.width = Math.min(100, Math.round(Math.sqrt(rms / 0.3) * 100)) + "%";
+      bar.classList.toggle("quiet", !loud);
+      const r = recorder; if (!r || !recording) return;
+      const now = Date.now();
+      if (loud) {
+        quietSince = 0;
+        if (r.state === "paused") { try { r.resume(); } catch {} quietTotal += now - r.pausedAt; r.pausedAt = 0; }
+      } else if (settings.skipQuiet) {
+        if (!quietSince) quietSince = now;
+        if (r.state === "recording" && now - quietSince > 1500 && !prevRec) { try { r.pause(); r.pausedAt = now; } catch {} }
+      }
+    }, 100);
+  } catch { stopMeter(); }
+}
+function stopMeter() { clearInterval(meterTimer); meterTimer = null; try { meterCtx?.close(); } catch {} meterCtx = null; $("recMeter").hidden = true; }
+
 // summarize=false は「やめる」:最後の区切りは文字にせず、まとめもしない
 function stopRecording(summarize = true) {
-  clearInterval(segTimer); clearInterval(clock);
+  clearInterval(segTimer); clearInterval(clock); stopMeter();
+  // 重ねている途中の前の区切りは、先に止める(順番は seq で守る)
+  if (prevRec && prevRec.state !== "inactive") { try { prevRec.stop(); } catch {} } prevRec = null;
   recording = false; summarizeWhenDone = summarize; stopAt = summarize ? Date.now() : 0;
   if (recorder && recorder.state !== "inactive") {
     const r = recorder; r.discard = !summarize; r.final = true; finalRec = r;
@@ -1479,6 +1592,7 @@ async function sendQueue() {
   sending = true; recInfo();
   while (queue.length) {
     const blob = queue[0];
+    if ([...pendingSegs].some((q) => q < blob.seq)) break; // 前の区切りがまだ届いていない(届いたらまた呼ばれる)
     let data = null, err = "";
     for (let i = 0; i < 3 && !data; i++) {
       try {
@@ -1494,6 +1608,7 @@ async function sendQueue() {
     queue.shift();
     if (!data) { failed.push(blob, ...queue); queue = []; $("retryBtn").hidden = false; $("run").disabled = false; setStatus("文字起こしに失敗しました:" + err, true); break; }
     { const c = evNow(); if (c) { c.mode = mode; c.stt.push({ at: Date.now(), text: data.text || "", audioSec: data.audioSec || 0, sec: data.sec || 0, yen: data.yen || 0, by: data.sttName || "OpenAI" }); evSave(); } }
+    if (data.text && blob.ov) data.text = cutOverlap(input.value, data.text);
     if (data.text) { input.value += (input.value && !input.value.endsWith("\n") ? "\n" : "") + data.text; $("count").textContent = input.value.length + "字"; saveLast(); }
     doneCount++; transcribeYen += data.yen || 0; sttName = data.sttName || "OpenAI";
     if (recStats) { recStats.audioSec += data.audioSec || 0; recStats.sttSec += data.sec || 0; recStats.segs++; }
@@ -1501,6 +1616,16 @@ async function sendQueue() {
     recInfo();
   }
   sending = false; recInfo(); maybeSummarize();
+}
+// 区切りを重ねたとき、前の文の終わりと次の文の頭で同じになった所を、次の文から消す(見つからなければそのまま)
+function cutOverlap(prev, next) {
+  const tail = prev.slice(-60), head = next.slice(0, 60);
+  let best = { len: 0, end: 0 };
+  for (let i = 0; i < tail.length; i++) for (let j = 0; j < head.length; j++) {
+    let k = 0; while (i + k < tail.length && j + k < head.length && tail[i + k] === head[j + k]) k++;
+    if (k > best.len && j <= 12 && i + k >= tail.length - 15) best = { len: k, end: j + k };
+  }
+  return best.len >= 5 ? next.slice(best.end).replace(/^[、。,.\s]+/, "") : next;
 }
 $("retryBtn").onclick = () => { queue = failed.concat(queue); failed = []; $("retryBtn").hidden = true; setStatus(""); sendQueue(); };
 
@@ -1510,7 +1635,9 @@ function maybeSummarize() {
     // 2026-11-15 自動ではまとめない。文字を確かめて、選び直してから「SOAPにまとめる」を押す
     summarizeWhenDone = false; $("run").disabled = false;
     if (recStats && stopAt) { recStats.afterStop = (Date.now() - stopAt) / 1000; stopAt = 0; }
-    if (input.value.trim()) setStatus("文字になりました。内容を確かめて「SOAPにまとめる」を押してください"); else setStatus("会話が聞き取れませんでした", true);
+    if (!input.value.trim()) setStatus("会話が聞き取れませんでした", true);
+    else if (settings.autoRun) { setStatus("文字になりました。まとめています…"); run(undefined, "録音後に自動"); } // 2026-12-04 ⚙設定で選んだときだけ
+    else setStatus("文字になりました。内容を確かめて「SOAPにまとめる」を押してください");
   }
 }
 
@@ -1625,9 +1752,11 @@ function checkTeeth() {
     return `<li><b>${esc(t)}</b>(${esc(toothName(t))}${n > 1 ? `・${n}か所` : ""}) ` +
       (v.sug ? `話した言葉は「${esc(v.said)}」 <button data-tfix="${esc(t)}|${esc(v.sug)}">${esc(v.sug)} に直す</button>`
              : `話した言葉に見当たりません(さわると直せます)`) + `</li>`;
-  }).join("") + `</ul><div class="legend">オレンジの番号です。合っていればそのままで大丈夫です(コピーには入りません)。</div>`;
+  }).join("") + `</ul><div class="legend">オレンジの番号です。合っていればそのままで大丈夫です(コピーには入りません)。</div>` +
+    (shownKey && shownKey !== "opus" && !views.opus && !busy ? `<button data-opusredo style="background:var(--card);color:var(--acc-text);border-color:var(--line);font-weight:400">Opusでもまとめて比べる(約${mode === "conversation" ? "7" : "1.3"}円・歯の番号に強い)</button>` : "");
 }
 $("toothWarn").onclick = (e) => {
+  if (e.target.closest("[data-opusredo]")) { run("opus", "比べる用"); return; }
   const b = e.target.closest("[data-tfix]"); if (!b) return;
   const [from, to] = b.dataset.tfix.split("|");
   replaceTooth(from, to, null);
@@ -1738,6 +1867,9 @@ function openToothPick(span) {
     const c = fmtTooth(q, toothNums(tok)), said = issue && issue.sug === c;
     return `<button data-tok="${c}"${said ? ' class="said"' : ""}><b>${c}</b><small>${said ? "🎤話した歯" : QN[q] + "の" + toothNums(tok)}</small></button>`;
   }).join("");
+  // 2026-12-04 話した歯をぜんぶ候補に(番号の違い └5→└4 も1回で直せるように)
+  const sp = [...spokenTeeth(input.value).keys()].filter((x) => x !== tok && !(issue && issue.sug === x)).slice(0, 16);
+  $("tpSpoken").innerHTML = sp.length ? `<div class="h">🎤 話した言葉に出てきた歯</div>` + sp.map((x) => `<button data-tok="${x}">${x}</button>`).join("") : "";
   tpScope = "all"; segSet("tpScope", "all");
   $("tpScope").hidden = n < 2;
   $("tpScope").querySelector('[data-v="all"]').textContent = `同じ歯をぜんぶ(${n}か所)`;
@@ -1935,9 +2067,10 @@ for (const d of document.querySelectorAll("dialog")) {
   d.addEventListener("close", () => { d.style.transition = "none"; reset(); });
 }
 
-$("openSettings").onclick = () => { $("pass").value = settings.pass || ""; $("api").value = settings.api || ""; $("autoClear").value = String(settings.autoClear); $("device").value = settings.device || ""; $("keepDays").value = String(settings.keepDays); $("aiModel").value = settings.model || "opus"; $("evOn").checked = !settings.evOff; $("aiStyle").value = settings.style; $("aiLength").value = settings.length || "normal"; $("ckTapPick").value = ckTap(); $("settings").showModal(); loadUsage(); evInfo(); };
+$("openSettings").onclick = () => { $("pass").value = settings.pass || ""; $("api").value = settings.api || ""; $("autoClear").value = String(settings.autoClear); $("device").value = settings.device || ""; $("keepDays").value = String(settings.keepDays); $("aiModel").value = settings.model || "opus"; $("evOn").checked = !settings.evOff; $("aiStyle").value = settings.style; $("aiLength").value = settings.length || "normal"; $("ckTapPick").value = ckTap(); $("phrases").value = phraseList().join("\n"); $("autoRunOn").checked = !!settings.autoRun; $("skipQuietOn").checked = !!settings.skipQuiet; $("overlapOn").checked = !!settings.overlap; $("settings").showModal(); loadUsage(); evInfo(); };
 $("closeSettings").onclick = () => $("settings").close();
-$("saveSettings").onclick = () => { settings = { pass: $("pass").value, api: $("api").value.trim(), autoClear: Number($("autoClear").value), device: $("device").value.trim(), acSet: 1, mSet: 1, keepDays: Number($("keepDays").value), model: $("aiModel").value, stt: "openai", evOff: !$("evOn").checked, style: $("aiStyle").value, length: $("aiLength").value, ckTap: $("ckTapPick").value };
+$("saveSettings").addEventListener("click", () => setTimeout(renderPhraseBar, 0));
+$("saveSettings").onclick = () => { settings = { pass: $("pass").value, api: $("api").value.trim(), autoClear: Number($("autoClear").value), device: $("device").value.trim(), acSet: 1, mSet: 1, keepDays: Number($("keepDays").value), model: $("aiModel").value, stt: "openai", evOff: !$("evOn").checked, style: $("aiStyle").value, length: $("aiLength").value, ckTap: $("ckTapPick").value, phrases: $("phrases").value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 30), autoRun: $("autoRunOn").checked, skipQuiet: $("skipQuietOn").checked, overlap: $("overlapOn").checked };
   if (settings.evOff) evCase = null; store.set("settings", settings); renderAiPick(); renderStyle(); saveHistory(loadHistory()); $("settings").close(); toast("保存しました"); loadUsage(); };
 
 // ---- まとめのAI・文字起こしの切り替え(画面と⚙設定で同じ値。この端末に覚える。2026-11-15 節約スイッチから3つの選択に) ----
