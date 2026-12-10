@@ -431,7 +431,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/4c(まとめて済ませる・よく使う文・録音の改良)</p>
+    <p class="muted">版 12/10a(黄色の言葉を消す)</p>
   </div>
 </dialog>
 
@@ -563,8 +563,9 @@ function ckParse(line) {
   // [案:…/…] 歯科医師が書きそうな文(直す・書き足すで押すと入力欄に入る)
   const ideas = ((line.match(/\[案[:：]([^\]]*)\]/) || [])[1] || "").split(/[\/／]/).map((x) => x.trim()).filter(Boolean);
   const done = (line.match(/\{済[:：]([^}]*)\}/) || [])[1];
-  const undoM = line.match(/\{戻[:：]([SOAP])\|(\d+)\|([^}]*)\}/);
-  const undo = undoM ? { k: undoM[1], n: +undoM[2], old: undoM[3] === "-" ? null : decodeURIComponent(undoM[3].replace(/^\+/, "")), ins: undoM[3].startsWith("+") } : null;
+  // {戻:欄|行|元の行|変えたあとの行}(変えたあとの行は 2026-12-10 から。ほかの項目で行がずれても、同じ文の行を探して戻すため)
+  const undoM = line.match(/\{戻[:：]([SOAP])\|(\d+)\|([^}|]*)(?:\|([^}]*))?\}/);
+  const undo = undoM ? { k: undoM[1], n: +undoM[2], old: undoM[3] === "-" ? null : decodeURIComponent(undoM[3].replace(/^\+/, "")), ins: undoM[3].startsWith("+"), now: undoM[4] != null ? decodeURIComponent(undoM[4]) : null } : null;
   const arrow = line.match(/「([^」]+)」\s*→\s*「([^」]+)」/);
   const text = line.replace(/\s*\[(候補|対象|書く|案)[:：][^\]]*\]/g, "").replace(/\s対象[:：]\s*[^\[\]{}]+?\s*(?=\[|\{|$)/, "").replace(/\s*\{(済|戻)[:：][^}]*\}/g, "").trim();
   const sec = (text.match(/^([SOAP])[\s・「]/) || [])[1] || "";
@@ -652,13 +653,38 @@ function ckToothNeed(c) {
 function ckTargetLine(c) {
   // [対象]がなくても、歯の項目の[書く]の言葉が本文の行にあれば、その行を対象にする(同じ内容の行が2つにならないように)
   // [対象]がなければ、歯の項目では[書く]の言葉、それもなければ項目の文の「…」の言葉で本文の行を探す
-  const keys = [c.target, c.tooth ? c.write : "", c.tooth ? c.quote : ""].filter(Boolean);
+  const keys = [c.target, c.tooth ? c.write : "", c.tooth ? c.quote : "", c.tooth ? ckToothKey(c) : ""].filter(Boolean);
   for (const key of keys) {
     const hits = (c.sec ? [c.sec] : KEYS).flatMap((k) => ckLinesOf(k).map((t, n) => [k, n, t])).filter(([, , t]) => t.replace(/[〘〙]/g, "").includes(key));
     if (hits.length === 1) return [hits[0][0], hits[0][1], key];
   }
   return null;
 }
+// 2026-12-06 歯の項目の文から、本文の行を探す言葉を作る(「咬合調整の部位の発言なし」→「咬合調整」)
+function ckToothKey(c) {
+  const w = ckShow(c.text).replace(/^[SOAP][\s・]*/, "").replace(/[「」『』〘〙]/g, "").replace(/[、,]?\s*(の|で|は|が)?\s*(部位|歯の番号|歯番|どの歯|番号).*$/, "").trim();
+  return w.length >= 2 && !/歯の番号|部位|不明/.test(w) ? w : "";
+}
+// 歯を入れる行の候補(1つに決まらないとき、当てはまる行を全部)。歯の番号がすでにある行は外す
+function ckToothCands(c) {
+  if (!c.tooth || ckTargetLine(c)) return [];
+  const keys = [c.target, c.write, c.quote, ckToothKey(c)].filter(Boolean);
+  for (const key of keys) {
+    const hits = (c.sec ? [c.sec] : KEYS).flatMap((k) => ckLinesOf(k).map((t, n) => [k, n, t]))
+      .filter(([, , t]) => t.replace(/[〘〙]/g, "").includes(key) && !(t.match(TOOTH_RE) || []).length);
+    if (hits.length > 1) return hits.slice(0, 5);
+  }
+  return [];
+}
+// 「○○の発言なし」「○○が不明」→「○○」(問いを作るため)。長すぎる・歯の番号の話などは作らない
+function ckTopic(c) {
+  const t = ckShow(c.text).replace(/^[SOAP][\s・]*/, "").replace(/[「」『』〘〙]/g, "").trim();
+  const m = t.match(/^(.{2,20}?)(について)?(の|が|は)?(発言|記載|言及|説明)?(が)?(なし|ない|不明|はっきりしない|未確認)$/);
+  if (!m) return "";
+  const w = m[1].replace(/[のがは]$/, "");
+  return w.length >= 2 && !/歯の番号|部位|番号|意味|解釈|矛盾/.test(w) ? w : "";
+}
+const ckLnTxt = (t) => t.replace(/^\s*[・\-]\s*/, "").replace(/[〘〙]/g, "");
 // 本文を囲う(選んでいる項目の場所=青い枠、直したばかりの行=緑に光る)
 function ckPaint() {
   document.querySelectorAll(".sec.ckbox").forEach((e) => e.classList.remove("ckbox"));
@@ -666,7 +692,9 @@ function ckPaint() {
   if ($("result").hidden) return;
   const marks = {};
   const sel = ckOpen && ckOpen.at ? ckOpen.at : ckSel >= 0 && checkItems[ckSel] ? ckWhere(ckParse(checkItems[ckSel])) : null;
-  if (sel && sel[1] < 0) boxes[sel[0]].closest(".sec").classList.add("ckbox");
+  const multi = !ckOpen && ckSel >= 0 && checkItems[ckSel] && ckParse(checkItems[ckSel]).done === undefined ? ckToothCands(ckParse(checkItems[ckSel])) : [];
+  if (multi.length) for (const [k, n] of multi) (marks[k] = marks[k] || {})[n] = "ckhl";
+  else if (sel && sel[1] < 0) boxes[sel[0]].closest(".sec").classList.add("ckbox");
   else if (sel) (marks[sel[0]] = marks[sel[0]] || {})[sel[1]] = "ckhl";
   // 仮に入れた(変えた)行は、決定・やめるまで緑で塗っておく(どこが変わったか分かるように)
   if (ckOpen && ckOpen.kind === "try" && ckOpen.u && !ckOpen.u.ins) { (marks[ckOpen.u.k] = marks[ckOpen.u.k] || {})[ckOpen.u.n] = "ckhl cktry"; }
@@ -701,24 +729,37 @@ function showChecks() {
     if (live) {
       // 2026-11-29 問いの形:「『膿』で合っていますか?」→ はい/いいえ(元の言葉のまま)/ちがう言葉にする(押したときだけ候補・直す欄)
       ask = `<div class="ckq">「${esc(c.word)}」で合っていますか?${c.from && c.from !== c.word ? `<span class="said">録音の文字は「${esc(c.from)}」でした</span>` : ""}</div>`;
-      ans = `<button class="main" data-a="ok">はい</button>` + (c.from && c.from !== c.word ? `<button class="no" data-a="back">いいえ(「${esc(c.from)}」のまま)</button>` : "") + `<button data-a="more">ちがう言葉にする</button>`;
+      ans = `<button class="main" data-a="ok">はい</button>` + (c.from && c.from !== c.word ? `<button class="no" data-a="back">いいえ(「${esc(c.from)}」のまま)</button>` : "") + `<button data-a="more">ちがう言葉にする</button><button class="no" data-a="wordDel">この言葉を消す</button>`;
       if (c.cands.some((x) => x !== c.word)) acts += `<div class="ckmore-h">候補(押すと本文に入ります)</div>`;
       for (const x of c.cands) if (x !== c.word) acts += `<button class="cand${tryOn && op.log.to === x ? " picked" : ""}" data-a="cand" data-v="${esc(x)}">${esc(x)}</button>`;
       acts += `<button data-a="edit">自分で直す</button>`;
       if (!op || op.kind === "more") acts += ckToothNeed(c);
       if (op && op.kind === "tooth") { stage += ckChart(op.sel || []); label = "歯を選んで「決定」(この行の頭に入ります)"; }
       if (op && op.kind === "edit") { stage += `<div style="display:flex;gap:6px;width:100%"><input class="fix" id="ckFix" value="${esc(c.word)}"><button class="main" data-a="save">決定</button></div>`; label = "書き換えて「決定」"; }
+      if (op && op.kind === "wordBroken") { ask = `<div class="ckq">「${esc(c.word)}」を消すと文がつながりません<span class="ln">${esc(ckLnTxt(op.orig))}</span></div>`; acts = ""; stage += `<button class="no" data-a="wordLineDel">行ごと消す</button><button class="main" data-a="wordFix">書き直す</button>`; label = "どちらかを選ぶ"; }
+      if (op && op.kind === "wordLine") { ask = `<div class="ckq">この行を書き直す<span class="said">下の枠を書き換えて「決定」</span></div>`; acts = ""; stage += `<div style="display:flex;gap:6px;width:100%;align-items:flex-end"><textarea class="fix" id="ckWordLine" rows="2" style="flex:1;font-size:16px;line-height:1.5;resize:vertical">${esc(op.text)}</textarea><button class="main" data-a="wordLineSave">決定</button></div>`; label = "書き換えて「決定」"; }
     } else if (c.tooth) {
       const picked = op && (op.kind === "how" || op.kind === "line");
       // さっき足した歯と同じなら、歯式図を開かずに足し方へ(使うかどうかは先生が決める)
-      ask = `<div class="ckq">歯の番号を入れますか?</div>`;
-      ans = `<button class="main" data-a="more">入れる</button><button data-a="seen">入れない</button>`;
-      if (!op || op.kind === "more") for (const t of ckToothChoices()) acts += `<button class="cand" data-a="sameTooth" data-v="${esc(t)}">${esc(t)} と同じ</button>`;
+      // 2026-12-06 どこに入るかを先に見せる:行が1つなら「この行の頭に」＋行の文、決まらなければ当てはまる行を並べて選ぶ
+      const tt = (op && op.at) || ckTargetLine(c), cands = tt ? [] : ckToothCands(c);
+      if (tryOn) {
+        ask = `<div class="ckq">本文の緑の行に入れました<span class="said">よければ「決定」、違えば「元に戻す」</span></div>`;
+      } else if (tt) {
+        ask = `<div class="ckq">${op && op.at && !ckTargetLine(c) ? "この行の頭に歯の番号を入れます" : "この行の頭に歯の番号を入れますか?"}<span class="ln">${esc(ckLnTxt(ckLinesOf(tt[0])[tt[1]] || ""))}</span></div>`;
+        ans = `<button class="main" data-a="more">入れる</button><button data-a="seen">入れない</button>`;
+      } else if (cands.length) {
+        ask = `<div class="ckq">どの行に歯の番号を入れますか?<span class="said">押した行の頭に入ります(本文で囲った行)</span></div>`;
+        ans = cands.map(([k, n, t]) => `<button class="cand" data-a="toothAt" data-k="${k}" data-n="${n}">${k} ${esc(ckLnTxt(t).slice(0, 30))}</button>`).join("") + `<div style="width:100%"></div><button data-a="seen">入れない</button><button data-a="more">ほかの入れ方</button>`;
+      } else {
+        ask = `<div class="ckq">歯の番号を入れますか?<span class="said">入れる行は、歯を選んだあとに選びます</span></div>`;
+        ans = `<button class="main" data-a="more">入れる</button><button data-a="seen">入れない</button>`;
+      }
+      if (!op || op.kind === "more" || (op.kind === "tooth" && op.at)) for (const t of ckToothChoices()) acts += `<button class="cand" data-a="sameTooth" data-v="${esc(t)}">${esc(t)} と同じ</button>`;
       acts += `<button class="main" data-a="tooth">${picked ? "歯を選び直す" : "歯を選ぶ(何本でも)"}</button><button data-a="note">書き足す</button>`;
-      if (op && op.kind === "tooth") { stage += ckChart(op.sel || []); step = `<b>① 歯を選んで「決定」</b> → ② 足し方を選ぶ`; label = "① 次はここ"; }
+      if (op && op.kind === "tooth") { stage += ckChart(op.sel || []); step = tt ? `<b>歯を選んで「決定」</b> → 上の行の頭に入ります` : `<b>① 歯を選んで「決定」</b> → ② 足し方を選ぶ`; label = tt ? "次はここ" : "① 次はここ"; }
       if (op && op.kind === "try" && op.tooth) step = `<b>${esc(op.tooth)} を追加</b>`;
-      if (op && op.kind === "how") { stage += ckHow(c, op); step = `① 歯を選ぶ ✓ <b>${esc(op.tooth)}</b> → <b>② 足し方を選ぶ</b>`; label = "② 次はここ"; }
-      if (op && op.kind === "line") { stage += `<div class="sub" style="width:100%">${esc(op.tooth)} を頭に足す行を選んでください</div><div class="lines">${ckLines(c.sec)}</div>`; step = `① 歯を選ぶ ✓ <b>${esc(op.tooth)}</b> → <b>② 足す行を選ぶ</b>`; label = "② 次はここ"; }
+      if (op && (op.kind === "how" || op.kind === "line")) { ask = `<div class="ckq"><b>${esc(op.tooth)}</b> をどの行の頭に入れますか?<span class="said">押した行の頭に入ります</span></div>`; acts = ckHow(c, op); }
     } else {
       // 本文のどの行の話か分かる項目:このままでよい/この行を直す/この行を消す(2026-11-19 「確認した」はなくした)
       // 分からない項目:このままでよい/書き足す/行を選んで直す/行を選んで消す(どの行かは先生が選ぶ。間違えてもやり直せる)
@@ -735,8 +776,10 @@ function showChecks() {
         ask = `<div class="ckq">この行はこのままでよいですか?<span class="ln" data-a="more" role="button" title="さわると直せます">${esc(lineTxt)}</span></div>`;
         ans = `<button class="main" data-a="seen">はい</button><button class="no" data-a="lineDel">いいえ(消す)</button><button data-a="more">直す</button>`;
       } else {
-        ask = `<div class="ckq">本文に書き足すことはありますか?</div>`;
-        ans = `<button class="main" data-a="seen">ない</button><button data-a="more">ある(書き足す)</button>`;
+        // 2026-12-06 AIのメモから問いを作る(「次回予定の発言なし」→「次回予定を書きますか?」)。作れなければ今までの問い
+        const topic = ckTopic(c);
+        ask = topic ? `<div class="ckq">${esc(topic)}を書きますか?</div>` : `<div class="ckq">本文に書き足すことはありますか?</div>`;
+        ans = topic ? `<button class="main" data-a="seen">書かない</button><button data-a="more">書く</button>` : `<button class="main" data-a="seen">ない</button><button data-a="more">ある(書き足す)</button>`;
       }
       if (c.ideas.length) acts += `<div class="ckmore-h">書きそうな文(押すと本文に入ります)</div>` + c.ideas.map((x) => `<button class="cand${tryOn && op.log && op.log.to === x ? " picked" : ""}" data-a="ideaGo" data-v="${esc(x)}">${esc(x)}</button>`).join("") + `<div style="width:100%"></div>`;
       if (tl && op && op.kind === "more") {
@@ -804,22 +847,26 @@ function ckChart(sel) {
 }
 // 歯を決めたあとの足し方:AIが教えた行の頭に / ほかの行を選ぶ / 新しい行で書く(言葉は最初から入れておく)
 function ckHow(c, op) {
+  // 2026-12-06 分かりやすく:歯の番号がまだない行を先に。ある行は「ほかの行も見る」、新しい行・書き換えはたたむ
   const t = ckTargetLine(c), sec = c.sec || (t && t[0]) || "O";
   const w = op.write ?? c.write ?? "";
+  const all = (c.sec ? [c.sec] : KEYS).flatMap((k) => ckLinesOf(k).map((x, n) => [k, n, x])).filter(([k, n, x]) => x.trim() && x.trim() !== "記載なし" && !(t && t[0] === k && t[1] === n));
+  const free = all.filter(([, , x]) => !(x.match(TOOTH_RE) || []).length), used = all.filter(([, , x]) => (x.match(TOOTH_RE) || []).length);
+  const btn = ([k, n, x], main) => `<button${main ? ' class="main"' : ""} data-a="line" data-k="${k}" data-n="${n}" style="width:100%;text-align:left">${c.sec ? "" : k + " "}${esc(ckLnTxt(x).slice(0, 40))}</button>`;
   let h = "";
-  if (t) {
-    const body = ckLinesOf(t[0])[t[1]].replace(/^\s*[・\-]?\s*/, "").replace(/[〘〙]/g, "");
-    h += `<button class="main" data-a="toLine">この行の頭に足す:${esc(op.tooth)} ${esc(body.slice(0, 16))}…</button>`;
-    // 元の行を書き換えて足す(書き足したいことがあるとき。新しい行は増えない)
-    const v = op.rewrite ?? `${op.tooth} ${body}`;
-    h += `<div class="sub" style="width:100%">この行を書き換えて足す(書き足してから「決定」)</div><div style="display:flex;gap:6px;width:100%"><input class="fix" id="ckToothRewrite" value="${esc(v)}"><button data-a="toothRewrite">決定</button></div>`;
+  if (t) h += `<button class="main" data-a="toLine" style="width:100%;text-align:left">${esc(ckLnTxt(ckLinesOf(t[0])[t[1]]).slice(0, 40))}</button>`;
+  h += free.map((r) => btn(r, !t && free.length === 1)).join("");
+  if (used.length) h += op.showAll ? `<div class="sub" style="width:100%">歯の番号がすでにある行</div>` + used.map((r) => btn(r, false)).join("") : `<button data-a="howAll">ほかの行も見る(歯の番号がある行 ${used.length})</button>`;
+  const newOpen = op.newOpen || (!t && !all.length);
+  if (!newOpen) h += `<button data-a="howNew">新しい行で書く</button>`;
+  else {
+    h += `<div class="sub" style="width:100%">新しい行で書く</div><div style="display:flex;gap:6px;width:100%;align-items:center"><span>${esc(op.tooth)}</span><input class="fix" id="ckNewLine" value="${esc(w)}" placeholder="書く内容(例:神経なし)"></div>`;
+    h += `<button class="main" data-a="newLine" data-k="${sec}">${sec}の最後に足す</button>`;
+    if (t) {
+      const v = op.rewrite ?? `${op.tooth} ${ckLnTxt(ckLinesOf(t[0])[t[1]])}`;
+      h += `<div class="sub" style="width:100%">または一番上の行を書き換える</div><div style="display:flex;gap:6px;width:100%"><input class="fix" id="ckToothRewrite" value="${esc(v)}"><button data-a="toothRewrite">決定</button></div>`;
+    }
   }
-  if (t) h += `<button data-a="pickLine">ほかの行を選ぶ</button>`;
-  else h += `<div class="sub" style="width:100%">頭に ${esc(op.tooth)} を足す行を選ぶ</div><div class="lines">${ckLines(c.sec || null, "line", true)}</div><div class="sub" style="width:100%">または新しい行で書く</div>`;
-  h += `<div style="display:flex;gap:6px;width:100%;align-items:center"><span>${esc(op.tooth)}</span><input class="fix" id="ckNewLine" value="${esc(w)}" placeholder="書く内容(例:神経なし)"></div>`;
-  // 新しい行を青にするのは、行の候補がなく、書く言葉が入っているときだけ(青は「今押すボタン」1つ)
-  const noLines = !t && !(c.sec ? [c.sec] : KEYS).some((k) => ckLinesOf(k).some((x) => x.trim() && x.trim() !== "記載なし"));
-  h += `<button class="${noLines && w ? "main" : ""}" data-a="newLine" data-k="${sec}">${sec}に新しい行で足す${w ? ":" + esc(op.tooth) + " " + esc(w) : ""}</button>`;
   return h;
 }
 // AIが出した「先生が書きそうな文」。押すと入力欄に入る(そのあと直してから決定してもよい)
@@ -864,7 +911,7 @@ function ckLines(sec, act = "line", mainIfOne = false) {
   return ls.map(([k, n, t]) => `<button${mainIfOne && ls.length === 1 ? ' class="main"' : ""} data-a="${act}" data-k="${k}" data-n="${n}">${k} ${esc(t.replace(/[〘〙]/g, "").slice(0, 40))}</button>`).join("");
 }
 // 本文を1行だけ変える。やり直し用に {欄, 行, 元の行(null=足した行)} を返す
-function ckSetLine(k, n, text) { const ls = ckLinesOf(k), old = ls[n]; ls[n] = text; setBox(k, ls.join("\n")); return { k, n, old }; }
+function ckSetLine(k, n, text) { const ls = ckLinesOf(k), old = ls[n]; ls[n] = text; setBox(k, ls.join("\n")); return { k, n, old, now: text }; }
 function ckReplace(word, to) { // 本文の〘word〙を to に(黄色を外す)
   for (const k of KEYS) {
     const ls = ckLinesOf(k), n = ls.findIndex((l) => l.includes(`〘${word}〙`)); if (n < 0) continue;
@@ -875,6 +922,24 @@ function ckReplace(word, to) { // 本文の〘word〙を to に(黄色を外す)
     const tail = post.match(/^[をがはにで][^、。,，\n]{0,8}(?=[、。,，]|$)/);
     if (tail && /(ない|たい|る|た|あり|なし|希望|予定|不要)$/.test(to) && !/^[をがはにで]/.test(to.slice(-tail[0].length))) post = post.slice(tail[0].length);
     return ckSetLine(k, n, pre + to + post);
+  }
+  return null;
+}
+// 2026-12-10 黄色の言葉だけ消す:前後のつなぎ(と・、や など)も一緒に外して、文が崩れないように。崩れるなら ok:false
+function ckWordDrop(word) {
+  for (const k of KEYS) {
+    const ls = ckLinesOf(k), n = ls.findIndex((l) => l.includes(`〘${word}〙`)); if (n < 0) continue;
+    const line = ls[n], i = line.indexOf(`〘${word}〙`), head = (line.match(/^\s*[・\-]?\s*/) || [""])[0];
+    let pre = line.slice(head.length, i), post = line.slice(i + word.length + 2);
+    const J = /(と|・|、|，|,|や|及び|および|\/|／)\s*$/, JS = /^\s*(と|・|、|，|,|や|及び|および|\/|／)/;
+    let ok = true;
+    if (J.test(pre) && !/^[をがはにでへも]/.test(post.replace(/^\s+/, "")) || J.test(pre) && JS.test(post)) pre = pre.replace(J, "");
+    else if (JS.test(post)) post = post.replace(JS, "");
+    else if (!pre.trim() && /^\s*$/.test(post)) ok = false; // 行がその言葉だけ
+    else if (/^\s*[をがはにでへものも]/.test(post) || /[をがはにでへの]\s*$/.test(pre) && !post.trim()) ok = false; // 文の中心の言葉
+    const body = (pre + post).replace(/^[\s、,，・]+/, "").replace(/[\s、,，]+$/, "");
+    if (!body.replace(TOOTH_RE, "").replace(/[\s・、,，]/g, "")) ok = false; // 歯の番号しか残らない
+    return { k, n, orig: line, line: head + body, body, ok };
   }
   return null;
 }
@@ -903,9 +968,9 @@ function ckAnchorAt(line, key) {
 const ckAppendTo = (k, n, text) => ckSetLine(k, n, ckLinesOf(k)[n].replace(/\s+$/, "") + " " + text);
 function ckAppendLine(k, text) {
   const v = getMarked(k).trim();
-  if (!v || v === "記載なし" || v === "・記載なし") { setBox(k, "・" + text); return { k, n: 0, old: v || "記載なし" }; }
+  if (!v || v === "記載なし" || v === "・記載なし") { setBox(k, "・" + text); return { k, n: 0, old: v || "記載なし", now: "・" + text }; }
   setBox(k, v + "\n・" + text);
-  return { k, n: v.split("\n").length, old: null };
+  return { k, n: v.split("\n").length, old: null, now: "・" + text };
 }
 // 2026-12-04 残りをまとめて済ませる。本文は変えない。黄色の言葉の項目(推測した言葉)は1つずつ見てほしいので残す
 const ckBulkable = (c) => c.done === undefined && !(c.word && hasMark(c.word));
@@ -924,7 +989,7 @@ function ckBulk() {
   toast(`${n}件をこのままにしました(1つずつ「やり直す」で戻せます)`);
 }
 function ckDone(i, label, log, undo) {
-  checkItems[i] = checkItems[i].replace(/\s*\{(済|戻)[:：][^}]*\}/g, "") + ` {済:${label}}` + (undo ? ` {戻:${undo.k}|${undo.n}|${undo.old == null ? "-" : (undo.ins ? "+" : "") + encodeURIComponent(undo.old)}}` : "");
+  checkItems[i] = checkItems[i].replace(/\s*\{(済|戻)[:：][^}]*\}/g, "") + ` {済:${label}}` + (undo ? ` {戻:${undo.k}|${undo.n}|${undo.old == null ? "-" : (undo.ins ? "+" : "") + encodeURIComponent(undo.old)}${undo.now != null ? "|" + encodeURIComponent(undo.now) : ""}}` : "");
   if (evCase) { (evCase.checks = evCase.checks || []).push({ at: Date.now(), key: shownKey, item: ckText(i), ...log }); }
   ckOpen = null; ckFlash = undo && !undo.ins ? [undo.k, undo.n] : null;
   ckSel = ckNext(i);
@@ -935,6 +1000,7 @@ function ckDone(i, label, log, undo) {
 function ckRevert(u) {
   if (!u) return;
   const ls = ckLinesOf(u.k);
+  if (u.now != null && ls[u.n] !== u.now) { const j = ls.indexOf(u.now); if (j >= 0) u = { ...u, n: j }; }
   if (u.ins) { if (ls.length === 1 && ls[0].trim() === "記載なし") ls.splice(0, 1); ls.splice(Math.min(u.n, ls.length), 0, u.old); }
   else if (u.old == null) { if (u.n < ls.length) ls.splice(u.n, 1); }
   else if (u.n < ls.length) ls[u.n] = u.old;
@@ -979,8 +1045,8 @@ function ckTryCancel() {
 // 仮に入れたあとの行(枠なし。本文はもう変わっているので「こう変わります」の文は出さない。消したときだけ消した行を1行)
 function ckTryBar(op) {
   const u = op.u;
-  const t = u.ins ? `本文から仮に消しました：<del>${esc(String(u.old).replace(/^\s*[・\-]?\s*/, "").replace(/[〘〙]/g, "").slice(0, 30))}</del>` : (op.tooth && !op.keep) || (op.log && op.log.act === "toothHere") ? "" : "本文に仮に入れました";
-  return `<div class="ckdecide"><span class="t">${t}</span><button class="main" data-a="tryOk">決定</button><button data-a="tryNo">↩ 元に戻す</button>${op.tooth && !op.keep ? `<button data-a="tryOther">ほかの足し方</button>` : ""}<span class="after">${op.keep ? "決定すると本文に残ります(項目はまだ残ります)" : "決定すると ✓ が付きます。あとから「やり直す」で戻せます"}</span></div>`;
+  const t = op.log && op.log.act === "wordDel" ? `本文から仮に消しました：<del>${esc(op.log.from)}</del>` : u.ins ? `本文から仮に消しました：<del>${esc(String(u.old).replace(/^\s*[・\-]?\s*/, "").replace(/[〘〙]/g, "").slice(0, 30))}</del>` : (op.tooth && !op.keep) || (op.log && op.log.act === "toothHere") ? "" : "本文に仮に入れました";
+  return `<div class="ckdecide"><span class="t">${t}</span><button class="main" data-a="tryOk">決定</button><button data-a="tryNo">↩ 元に戻す</button>${op.tooth && !op.keep ? `<button data-a="tryOther">ほかの足し方</button>` : ""}${op.log && op.log.act === "wordDel" ? `<button data-a="wordFix">直す</button>` : ""}<span class="after">${op.keep ? "決定すると本文に残ります(項目はまだ残ります)" : "決定すると ✓ が付きます。あとから「やり直す」で戻せます"}</span></div>`;
 }
 // 行に歯の番号だけ足す(項目は済ませない)。確かめて決定=仮に入れて決定・元に戻す/1回で決定=すぐ入れて緑に光らせる
 let ckLastAdd = null; // 1回で決定で行に足した歯(その項目の中で「元に戻す」できるように)
@@ -993,7 +1059,7 @@ function ckToothHere(i, c, u, tooth) {
 }
 // 歯を本文の行に入れる(入れる行が分からなければ足し方を選ぶ段へ)
 function ckToothTry(i, c, tooth) {
-  const t = ckTargetLine(c);
+  const t = (ckOpen && ckOpen.i === i && ckOpen.at) || ckTargetLine(c);
   if (!t) { ckOpen = { i, kind: "how", tooth }; showChecks(); return; }
   const u = ckAddTooth(t[0], t[1], tooth, t[2]);
   if (ckTap() === "one") ckDone(i, `${tooth} を足した`, { act: "tooth", to: tooth }, u);
@@ -1051,6 +1117,28 @@ $("result").addEventListener("click", (e) => {
     const u = ckDelLine(b.dataset.k, +b.dataset.n), log = { act: "lineDel", where: b.dataset.k };
     if (ckTap() === "one") ckDone(i, "行を消した", log, u); else ckTry(i, u, "行を消した", log);
   }
+  else if (a === "wordDel") {
+    const d = ckWordDrop(c.word); if (!d) return;
+    if (!d.ok) { ckOpen = { i, kind: "wordBroken", at: [d.k, d.n], orig: d.orig }; showChecks(); return; }
+    const u = ckSetLine(d.k, d.n, d.line), log = { act: "wordDel", from: c.word, where: d.k };
+    if (ckTap() === "one") ckDone(i, `「${c.word}」を消した`, log, u); else ckTry(i, u, `「${c.word}」を消した`, log, { at: [d.k, d.n], drop: d.body });
+  }
+  else if (a === "wordFix") {
+    const d = ckWordDrop(c.word); if (!d) return;
+    ckOpen = { i, kind: "wordLine", at: [d.k, d.n], text: d.ok ? d.body : ckLnTxt(d.orig) }; showChecks();
+    const f = $("ckWordLine"); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  }
+  else if (a === "wordLineSave") {
+    const t = ckOpen && ckOpen.at; if (!t) return;
+    const v = ($("ckWordLine").value || "").trim(); if (!v) return;
+    const pre = (ckLinesOf(t[0])[t[1]].match(/^\s*[・\-]?\s*/) || [""])[0] || "・";
+    const u = ckSetLine(t[0], t[1], pre + v); ckDone(i, `行を書き直した「${v}」`, { act: "wordLine", from: c.word, to: v, where: t[0] }, u);
+  }
+  else if (a === "wordLineDel") {
+    const t = ckOpen && ckOpen.at; if (!t) return;
+    const u = ckDelLine(t[0], t[1]), log = { act: "lineDel", from: c.word, where: t[0] };
+    if (ckTap() === "one") ckDone(i, "行を消した", log, u); else ckTry(i, u, "行を消した", log);
+  }
   else if (a === "lineSave") {
     const t = (ckOpen && ckOpen.at) || ckTargetLine(c); if (!t) return;
     const v = ($("ckLineFix").value || "").trim(), pre = (ckLinesOf(t[0])[t[1]].match(/^\s*[・\-]?\s*/) || [""])[0] || "・";
@@ -1065,6 +1153,7 @@ $("result").addEventListener("click", (e) => {
   else if (a === "t") { const s = ckOpen.sel || [], t = b.dataset.v; ckOpen.sel = s.includes(t) ? s.filter((x) => x !== t) : [...s, t]; showChecks(); }
   else if (a === "tClear") { ckOpen.sel = []; showChecks(); }
   else if (a === "sameTooth") ckToothTry(i, c, b.dataset.v);
+  else if (a === "toothAt") { ckOpen = { i, kind: "tooth", sel: [], at: [b.dataset.k, +b.dataset.n] }; showChecks(); ckScrollToSel(); }
   else if (a === "tryOk") {
     const o = ckOpen; if (!o || o.kind !== "try" || o.i !== i) { showChecks(); return; }
     if (o.keep) { ckOpen = null; if (evCase) (evCase.checks = evCase.checks || []).push({ at: Date.now(), key: shownKey, item: c.text, ...o.log }); saveLast(); checkTeeth(); showChecks(); }
@@ -1087,6 +1176,8 @@ $("result").addEventListener("click", (e) => {
     const u = ckSetLine(t[0], t[1], pre + v); ckDone(i, `行を書き換えた「${v}」`, { act: "toothRewrite", to: v, where: t[0] }, u);
   }
   else if (a === "pickLine") { ckOpen = { ...ckOpen, kind: "line" }; showChecks(); }
+  else if (a === "howAll") { ckOpen = { ...ckOpen, showAll: true }; showChecks(); }
+  else if (a === "howNew") { ckOpen = { ...ckOpen, newOpen: true }; showChecks(); $("ckNewLine")?.focus(); }
   else if (a === "line") { const tooth = ckOpen.tooth, u = ckAddTooth(b.dataset.k, +b.dataset.n, tooth); if (ckTap() === "one") ckDone(i, `${tooth} を足した`, { act: "tooth", to: tooth }, u); else ckTry(i, u, `${tooth} を足した`, { act: "tooth", to: tooth }, { tooth }); }
   else if (a === "newLine") {
     const w = (($("ckNewLine") || {}).value ?? ckOpen.write ?? c.write ?? "").trim(), line = ckOpen.tooth + (w ? " " + w : "");
