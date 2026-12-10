@@ -244,6 +244,9 @@
   .tp-spoken { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; } .tp-spoken .h { width:100%; font-size:12px; color:var(--sub); }
   .tp-spoken button { min-height:36px; padding:2px 10px; font-size:17px; border:2px solid #d0632a; }
   .ckbulk { margin-top:6px; min-height:34px; padding:2px 12px; font-size:13px; }
+  .headbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0 8px; font-size:13px; color:var(--sub); }
+  .headbar button { min-height:34px; padding:2px 12px; font-size:14px; }
+  .headbar button.on { background:var(--acc); color:#fff; border-color:var(--acc); font-weight:600; }
   .phrasebar { margin:6px 0 0; font-size:13px; color:var(--sub); } .phrasebar .acts { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
   .phrasebar button { min-height:32px; padding:2px 10px; font-size:13px; }
   .recmeter { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:6px 0 2px; } .recmeter i { display:block; height:100%; width:0; background:var(--ok); transition:width .1s; }
@@ -348,6 +351,7 @@
     <div class="notice" id="checks" hidden></div>
     <div class="notice tooth-warn" id="toothWarn" hidden></div>
     <div class="notice tooth-auto" id="toothAuto" hidden></div>
+    <div class="headbar" id="headBar"></div>
     <div class="soap" id="soap">
       <div class="ckin" data-k="" hidden></div>
       <div class="sec"><div class="k">S<button class="kcopy" data-copy="S">コピー</button></div><div class="body" data-k="S"></div></div>
@@ -390,6 +394,9 @@
   <select id="aiLength"><option value="short">短め(大事な事実だけ)</option><option value="normal">ふつう</option><option value="long">詳しく(説明・指導も細かく)</option></select>
   <label for="ckTapPick">確認欄のボタンの押し方</label>
   <select id="ckTapPick"><option value="two">確かめて決定(仮に入れて「決定」)</option><option value="one">1回で決定(違ったら「やり直す」)</option></select>
+  <label for="heads">全部コピーの見出し(1行に1つ・一番上が初期値)</label>
+  <div class="lab-note">全部コピーとiPadへ送るの1行目に【見出し】が入ります。まとめの上のボタンで選べます(「なし」もあります)</div>
+  <textarea id="heads" rows="4" style="width:100%;font-size:16px"></textarea>
   <label for="phrases">よく使う文(1行に1つ)</label>
   <div class="lab-note">まとめの下のボタンでPに足せます。確認欄の「自分で書く」にも出ます</div>
   <textarea id="phrases" rows="5" style="width:100%;font-size:16px"></textarea>
@@ -431,7 +438,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/10a(黄色の言葉を消す)</p>
+    <p class="muted">版 12/10b(全部コピーの見出し)</p>
   </div>
 </dialog>
 
@@ -876,6 +883,18 @@ function ckIdeas(c, inputId) {
 }
 // 2026-12-04 よく使う文(先生が自分で決める。⚙設定。初期値は一般的な文だけ)
 const PHRASES_DEFAULT = ["患者は同意", "次回 経過観察", "次回予定は未定", "仮歯で様子見", "次回 印象採得", "保険で実施を希望", "自費の説明を希望"];
+// 2026-12-10 全部コピーの見出し(【10枚法説明】など)。1件ごとに sections.見出し に残す(""=なし)
+const HEADS_DEFAULT = ["10枚法説明", "初診説明", "治療計画", "コンサル"];
+const headList = () => (Array.isArray(settings.heads) ? settings.heads : HEADS_DEFAULT);
+let curHead = null; // null=まだ決めていない→初期値
+const headNow = () => (curHead == null ? headList()[0] || "" : curHead);
+function renderHeads() {
+  const el = $("headBar"); if (!el) return;
+  const now = headNow(), list = headList().slice();
+  if (now && !list.includes(now)) list.push(now);
+  el.innerHTML = `<span>見出し</span>` + [...list, ""].map((h) => `<button type="button" data-head="${esc(h)}" class="${h === now ? "on" : ""}" aria-pressed="${h === now}">${h ? esc(h) : "なし"}</button>`).join("");
+}
+$("headBar").onclick = (e) => { const b = e.target.closest("[data-head]"); if (!b) return; curHead = b.dataset.head; renderHeads(); saveLast(); };
 const phraseList = () => (Array.isArray(settings.phrases) && settings.phrases.length ? settings.phrases : PHRASES_DEFAULT);
 const phraseChips = (inputId) => `<div class="ckmore-h">よく使う文(押すと下の欄に入ります)</div>` + phraseList().map((x) => `<button class="cand" data-a="idea" data-to="${inputId}" data-v="${esc(x)}">${esc(x)}</button>`).join("") + `<div style="width:100%"></div>`;
 function renderPhraseBar() {
@@ -1226,6 +1245,7 @@ function showResult(sections, meta) {
     setBox(k, ckStripMemo(v.replace(/\s*【要確認[^】]*】/g, (m) => { const w = m.match(/「([^」]+)」/); return w ? ` 〘${w[1]}〙` : ""; })));
   }
   checkItems = ckSort(checkItems); ckOpen = null; ckFlash = null;
+  curHead = typeof sections.見出し === "string" ? sections.見出し : null; renderHeads();
   $("result").hidden = false;
   ckSel = ckNext(-1);
   lastMeta = meta || null;
@@ -1257,7 +1277,7 @@ function renderMeta(m) {
   el.innerHTML = `<div class="cost">${html}</div>`;
 }
 
-const curSections = () => ($("result").hidden ? null : { ...Object.fromEntries(KEYS.map((k) => [k, getMarked(k)])), 確認: checkItems.join("\n") });
+const curSections = () => ($("result").hidden ? null : { ...Object.fromEntries(KEYS.map((k) => [k, getMarked(k)])), 確認: checkItems.join("\n"), 見出し: headNow() });
 let histTimer = null;
 function saveLast() {
   const sections = curSections();
@@ -1758,8 +1778,10 @@ input.addEventListener("input", () => { $("count").textContent = input.value.len
 for (const t of Object.values(boxes)) t.addEventListener("input", saveLast);
 document.querySelectorAll("[data-copy]").forEach((b) => b.onclick = () => copy(getPlain(b.dataset.copy), b.dataset.copy));
 // 「S:」の行が空かないよう、見出しのすぐ後ろに1行目を続ける(カルテに貼ったときに詰まる)
-const soapText = (get) => KEYS.map((k) => `${k}:${get(k).replace(/^\s+/, "")}`).join("\n");
-const allText = () => soapText(getPlain);
+const soapText = (get, head) => (head ? `【${head}】\n` : "") + KEYS.map((k) => `${k}:${get(k).replace(/^\s+/, "")}`).join("\n");
+const allText = () => soapText(getPlain, headNow());
+// 前からの履歴(見出しを残していない)は初期値で
+const secHead = (sec) => (sec && typeof sec.見出し === "string" ? sec.見出し : headList()[0] || "");
 $("copyAll").onclick = async () => {
   await copy(allText(), "全部");
   const left = checkItems.filter((l) => ckParse(l).done === undefined).length;
@@ -2096,7 +2118,7 @@ async function relayTake(id, p, btn) {
   if (recording || busy || sending || queue.length || !lastStopped) { $("relayRecvState").textContent = "録音中・まとめ中は受け取れません"; return; }
   btn.disabled = true; btn.textContent = "受け取り中…";
   // コピーは指で押した瞬間に始める(iPadは通信を待ったあとのコピーを断ることがある)。中身は一覧に出した分=受け取る分と同じ
-  const copying = clip(soapText(histPlain({ sections: p.sections })));
+  const copying = clip(soapText(histPlain({ sections: p.sections }), secHead(p.sections)));
   let copied = false;
   try {
     copied = await Promise.race([copying, new Promise((r) => setTimeout(() => r(false), 2000))]); // コピーの返事がなくても受け取りは止めない
@@ -2158,11 +2180,11 @@ for (const d of document.querySelectorAll("dialog")) {
   d.addEventListener("close", () => { d.style.transition = "none"; reset(); });
 }
 
-$("openSettings").onclick = () => { $("pass").value = settings.pass || ""; $("api").value = settings.api || ""; $("autoClear").value = String(settings.autoClear); $("device").value = settings.device || ""; $("keepDays").value = String(settings.keepDays); $("aiModel").value = settings.model || "opus"; $("evOn").checked = !settings.evOff; $("aiStyle").value = settings.style; $("aiLength").value = settings.length || "normal"; $("ckTapPick").value = ckTap(); $("phrases").value = phraseList().join("\n"); $("autoRunOn").checked = !!settings.autoRun; $("skipQuietOn").checked = !!settings.skipQuiet; $("overlapOn").checked = !!settings.overlap; $("settings").showModal(); loadUsage(); evInfo(); };
+$("openSettings").onclick = () => { $("pass").value = settings.pass || ""; $("api").value = settings.api || ""; $("autoClear").value = String(settings.autoClear); $("device").value = settings.device || ""; $("keepDays").value = String(settings.keepDays); $("aiModel").value = settings.model || "opus"; $("evOn").checked = !settings.evOff; $("aiStyle").value = settings.style; $("aiLength").value = settings.length || "normal"; $("ckTapPick").value = ckTap(); $("phrases").value = phraseList().join("\n"); $("heads").value = headList().join("\n"); $("autoRunOn").checked = !!settings.autoRun; $("skipQuietOn").checked = !!settings.skipQuiet; $("overlapOn").checked = !!settings.overlap; $("settings").showModal(); loadUsage(); evInfo(); };
 $("closeSettings").onclick = () => $("settings").close();
 $("saveSettings").addEventListener("click", () => setTimeout(renderPhraseBar, 0));
-$("saveSettings").onclick = () => { settings = { pass: $("pass").value, api: $("api").value.trim(), autoClear: Number($("autoClear").value), device: $("device").value.trim(), acSet: 1, mSet: 1, keepDays: Number($("keepDays").value), model: $("aiModel").value, stt: "openai", evOff: !$("evOn").checked, style: $("aiStyle").value, length: $("aiLength").value, ckTap: $("ckTapPick").value, phrases: $("phrases").value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 30), autoRun: $("autoRunOn").checked, skipQuiet: $("skipQuietOn").checked, overlap: $("overlapOn").checked };
-  if (settings.evOff) evCase = null; store.set("settings", settings); renderAiPick(); renderStyle(); saveHistory(loadHistory()); $("settings").close(); toast("保存しました"); loadUsage(); };
+$("saveSettings").onclick = () => { settings = { pass: $("pass").value, api: $("api").value.trim(), autoClear: Number($("autoClear").value), device: $("device").value.trim(), acSet: 1, mSet: 1, keepDays: Number($("keepDays").value), model: $("aiModel").value, stt: "openai", evOff: !$("evOn").checked, style: $("aiStyle").value, length: $("aiLength").value, ckTap: $("ckTapPick").value, phrases: $("phrases").value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 30), heads: $("heads").value.split("\n").map((x) => x.trim().replace(/^【|】$/g, "")).filter(Boolean).slice(0, 12), autoRun: $("autoRunOn").checked, skipQuiet: $("skipQuietOn").checked, overlap: $("overlapOn").checked };
+  if (settings.evOff) evCase = null; store.set("settings", settings); renderAiPick(); renderStyle(); renderHeads(); saveHistory(loadHistory()); $("settings").close(); toast("保存しました"); loadUsage(); };
 
 // ---- まとめのAI・文字起こしの切り替え(画面と⚙設定で同じ値。この端末に覚える。2026-11-15 節約スイッチから3つの選択に) ----
 // Opus 以外は「💰節約」。Sonnet は長い会話で歯の番号を取り違えたことがあるので注意を出す
@@ -2254,7 +2276,7 @@ $("histList").onclick = (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const id = b.dataset.hcopy || b.dataset.hopen || b.dataset.hdel, list = loadHistory(), h = list.find((x) => x.id === id);
   if (!h) return;
-  if (b.dataset.hcopy) copy(soapText(histPlain(h)), "全部");
+  if (b.dataset.hcopy) copy(soapText(histPlain(h), secHead(h.sections)), "全部");
   else if (b.dataset.hopen) openHistory(h);
   else if (confirm("この1件を履歴から消します。よろしいですか?")) {
     saveHistory(list.filter((x) => x.id !== id));
@@ -2269,7 +2291,7 @@ function historyCsv(list) {
   const jst = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   const head = ["日時", "端末", "使い方", "まとめのAI", "話した字数", "録音(秒)", "文字起こしの区切り数", "文字起こしの処理(秒・合計)", "止めてから文字になるまで(秒)",
     "まとめの待ち(秒・アプリで計測)", "まとめの処理(秒・サーバー)", "まとめの字数", "まとめた回数", "文字起こし(円)", "まとめ(円・全回)", "合計(円)", "確認欄の件数", "推測した言葉(黄色)",
-    "話した内容", "S", "O", "A", "P", "確認"];
+    "話した内容", "見出し", "S", "O", "A", "P", "確認"];
   const rows = [head.join(",")];
   for (const h of [...list].reverse().filter((x) => !x.recv)) {
     const m = h.meta || {}, r = h.rec || {}, sec = h.sections;
@@ -2279,7 +2301,7 @@ function historyCsv(list) {
     const sumYen = m.runs ? m.runs.reduce((a, b) => a + b, 0) : m.yen;
     rows.push([jst(h.at), h.device, MODE_NAME[h.mode] || "", m.model || "", (h.input || "").length, r.audioSec != null ? Math.round(r.audioSec) : "", r.segs ?? "", n1(r.sttSec), n1(r.afterStop),
       n1(m.wait), n1(m.sec), sec ? plain.join("").length : "", m.runs ? m.runs.length : "", m.stt ? n1(m.stt) : "", n1(sumYen), sec || m.stt ? n1((m.stt || 0) + (sumYen || 0)) : "", checks, guesses,
-      h.input, ...plain, sec ? sec.確認 : ""].map(cell).join(","));
+      h.input, sec ? secHead(sec) : "", ...plain, sec ? sec.確認 : ""].map(cell).join(","));
   }
   return "\ufeff" + rows.join("\r\n");
 }
