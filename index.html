@@ -105,6 +105,11 @@
   .ckans button { flex:1 1 auto; min-height:46px; font-size:15px; white-space:nowrap; padding:4px 14px; }
   .ckans button.no { color:#c0392b; }
   .ckmore-h { width:100%; font-size:13px; color:var(--sub); margin-top:4px; }
+  .ckleft { display:inline-block; margin-left:8px; font-size:12px; font-weight:600; color:var(--gold-line); }
+  .leftask { max-width:340px; border:none; border-radius:14px; padding:18px; }
+  .leftask::backdrop { background:rgba(0,0,0,.45); }
+  .leftask p { margin:0 0 14px; font-size:16px; line-height:1.5; }
+  .leftask .row-btns button { flex:1; white-space:nowrap; padding-left:8px; padding-right:8px; }
   .cknow { display:inline-block; font-size:11px; font-weight:700; background:var(--gold-line); color:#fff; border-radius:999px; padding:1px 9px; margin-bottom:4px; letter-spacing:.05em; }
   .ck.done { padding:6px 0; }
   .ck.done .acts { margin-top:0; }
@@ -382,6 +387,7 @@
   <footer class="usage-line" id="usageLine" hidden></footer>
 </main>
 
+<dialog id="leftAsk" class="leftask"><p id="leftAskMsg"></p><div class="row-btns"><button class="main" id="leftBack">確認に戻る</button><button id="leftGo">このまま</button></div></dialog>
 <dialog id="settings">
   <b tabindex="-1" autofocus style="outline:none">設定</b>
   <div class="sgrp">まとめ</div>
@@ -438,7 +444,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/10b(全部コピーの見出し)</p>
+    <p class="muted">版 12/10c(確認の件数・コピー前の確認)</p>
   </div>
 </dialog>
 
@@ -822,7 +828,7 @@ function showChecks() {
     const qa = ask ? ask + (expanded ? "" : `<div class="ckans">${ans}</div>`) : "";
     // 「← 戻る」は段の一番上に(迷ったら最初の問いへ戻れるように)
     if (expanded && !tryOn && op.kind !== "edit") acts = `<button data-a="less">← 戻る(最初の問いへ)</button><div style="width:100%"></div>` + acts;
-    put(c, `<div class="ck${sel ? " sel" : ""}" data-i="${i}">${sel ? '<span class="cknow">いまここ</span>' : ""}<div class="q" data-a="see">AIのメモ:${esc(ckShow(c.text))}</div>${qa}${step ? `<div class="ckstep">${step}</div>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}${decide}${stage ? `<div class="ckstage"><span class="cknext">${esc(label)}</span><div class="acts">${stage}</div></div>` : ""}</div>`);
+    put(c, `<div class="ck${sel ? " sel" : ""}" data-i="${i}">${sel ? `<span class="cknow">いまここ ${i + 1}/${checkItems.length}</span><span class="ckleft">残り${left}件</span>` : ""}<div class="q" data-a="see">AIのメモ:${esc(ckShow(c.text))}</div>${qa}${step ? `<div class="ckstep">${step}</div>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}${decide}${stage ? `<div class="ckstage"><span class="cknext">${esc(label)}</span><div class="acts">${stage}</div></div>` : ""}</div>`);
   });
   // 上のまとめ:残り件数(欄ごと。押すとその欄の最初の残りへ)・押し方・説明
   const leftOf = (k) => checkItems.filter((l) => { const c = ckParse(l); return c.done === undefined && (c.sec || "") === k; }).length;
@@ -1782,10 +1788,29 @@ const soapText = (get, head) => (head ? `【${head}】\n` : "") + KEYS.map((k) =
 const allText = () => soapText(getPlain, headNow());
 // 前からの履歴(見出しを残していない)は初期値で
 const secHead = (sec) => (sec && typeof sec.見出し === "string" ? sec.見出し : headList()[0] || "");
-$("copyAll").onclick = async () => {
-  await copy(allText(), "全部");
+// 2026-12-10 確認が残っているときだけ、全部コピー・iPadへ送るの前に一度止める(面倒でそのまま押してしまわないように)
+function askLeft(what) {
   const left = checkItems.filter((l) => ckParse(l).done === undefined).length;
-  if (left) setTimeout(() => toast(`コピーしました(確認が残り${left}件あります)`), 50);
+  if (!left) return Promise.resolve(true);
+  const d = $("leftAsk");
+  $("leftAskMsg").innerHTML = `確認が<b>残り${left}件</b>(全${checkItems.length}件)あります。<br>このまま${esc(what)}しますか?`;
+  $("leftGo").textContent = `このまま${what}`;
+  return new Promise((res) => {
+    const end = (go) => { d.close(); $("leftGo").onclick = $("leftBack").onclick = null; res(go); };
+    $("leftGo").onclick = () => end(true);
+    $("leftBack").onclick = () => {
+      end(false);
+      const i = ckNext(-1); if (i < 0) return;
+      ckTryCancel(); ckSel = i; ckOpen = null; showChecks();
+      setTimeout(() => document.querySelector(`.ck[data-i="${i}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+    };
+    d.onclick = (e) => { if (e.target === d) end(false); };
+    d.showModal();
+  });
+}
+$("copyAll").onclick = async () => {
+  if (!(await askLeft("コピー"))) return;
+  await copy(allText(), "全部");
 };
 
 // ---- 歯の番号(歯式)をさわって直す(2026-11-13)。AIは使わない ----
@@ -2054,6 +2079,7 @@ function relayView(send) {
   if (!$("relay").open) $("relay").showModal();
 }
 $("shareAll").onclick = async () => {
+  if (!curSections() || !(await askLeft("iPadへ送る"))) return;
   const sections = curSections();
   if (!sections) return;
   relayView(true);
