@@ -444,7 +444,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/10c(確認の件数・コピー前の確認)</p>
+    <p class="muted">版 12/20a(歯を足すと位置の言葉を外す)</p>
   </div>
 </dialog>
 
@@ -980,8 +980,30 @@ const ckAddTooth = (k, n, tooth, anchor) => {
   // 2026-11-29 行にまだ歯の番号がなければ、いつも行の頭に(部位は頭が自然)。すでに歯の番号がある行だけ、目印の言葉の前に入れる(「6┘ …、└6 隣在歯に」)
   const at = anchor && (line.match(TOOTH_RE) || []).length ? ckAnchorAt(line, anchor) : -1;
   if (at > head.length) { const pre = line.slice(0, at); return ckSetLine(k, n, pre + (/[\s　、。,，(（・]$/.test(pre) ? "" : " ") + tooth + " " + line.slice(at)); }
-  return ckSetLine(k, n, line.replace(/^(\s*[・\-]?\s*)/, `$1${tooth} `));
+  const rest = line.slice(head.length);
+  return ckSetLine(k, n, head + tooth + " " + ckStripPlace(rest, tooth));
 };
+// 2026-12-20 行の頭に歯の番号を足すとき、すぐ後ろの位置の言葉(左上前歯・右5番・奥歯2本・左上に)を外す(「└1 左上前歯 …」と重ならないように)。
+// 足した歯と食い違う言葉(左上なのに 6┘ など)は外さない。親知らず などの歯の名前は残す
+const ZEN = { "１": "1", "２": "2", "３": "3", "４": "4", "５": "5", "６": "6", "７": "7", "８": "8" };
+function ckStripPlace(rest, tooth) {
+  const m = rest.match(/^((右|左)?(上|下)?の?(前歯|奥歯)?の?(?:([1-8１-８])番目?(?:の歯)?)?(?:[0-9０-９]本)?)(?:[\s　、]+|に(?![のはもが]))/);
+  if (!m || !m[1]) return rest;
+  const [, , side, jaw, kind, numRaw] = m;
+  if (!side && !kind && !numRaw) return rest; // 「上」「下」だけは外さない
+  if (!side && !jaw && !kind) return rest; // 「5番」だけも外さない(何の5番か分からない)
+  const num = numRaw ? +(ZEN[numRaw] || numRaw) : 0, teeth = tooth.match(TOOTH_RE) || [];
+  if (!teeth.length) return rest;
+  for (const t of teeth) {
+    const q = /[┘┐]$/.test(t) ? t.slice(-1) : t[0], ds = (t.match(/[1-8A-E]/g) || []).map((d) => /[A-E]/.test(d) ? d.charCodeAt(0) - 64 : +d);
+    if (side === "右" && !/[┘┐]/.test(q) || side === "左" && !/[└┌]/.test(q)) return rest;
+    if (jaw === "上" && !/[┘└]/.test(q) || jaw === "下" && !/[┐┌]/.test(q)) return rest;
+    if (kind === "前歯" && ds.some((d) => d > 3) || kind === "奥歯" && ds.some((d) => d < 4)) return rest;
+    if (num && ds.some((d) => d !== num)) return rest;
+  }
+  const out = rest.slice(m[0].length);
+  return out.trim() ? out : rest;
+}
 // 〘〙を除いた言葉の位置を、元の行の位置に直して返す
 function ckAnchorAt(line, key) {
   const map = []; let plain = "";
