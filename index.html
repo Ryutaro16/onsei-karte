@@ -392,7 +392,7 @@
   <b tabindex="-1" autofocus style="outline:none">設定</b>
   <div class="sgrp">まとめ</div>
   <label for="aiModel">まとめのAI</label>
-  <select id="aiModel"><option value="opus">Opus(精度重視・10分 約7円)</option><option value="sonnet">Sonnet(節約・10分 約3円)</option><option value="haiku">Haiku(最安・歯の番号は文字)</option></select>
+  <select id="aiModel"><option value="opus">Opus(精度重視・10分 約7円)</option><option value="sonnet">Sonnet(節約・10分 約3円)</option><option value="haiku">Haiku(最安・歯の番号はアプリが記号に)</option></select>
   <label for="aiStyle">まとめ方</label>
   <div class="lab-note">患者さん向けのやさしい言い方を、どこまで歯科用語にするか</div>
   <select id="aiStyle"><option value="plain">言い換えない(聞き間違いだけ直す)</option><option value="terms">用語だけ(病名は付けない)</option><option value="full">病名まで</option><option value="simple">シンプル(短い指示文・約4割安い・確認欄の案なし)</option></select>
@@ -444,7 +444,7 @@
     <button id="exportCsv">1回ごとの記録をCSVで書き出す(Excel・Numbers用)</button>
     <p class="muted">話した内容は記録しません(字数・長さ・金額だけ)。</p>
     <p class="muted">「合計をリセット」は上の合計だけを0にします(月ごとの記録とCSVは消えません)。<button class="link" id="resetUsage">合計をリセット</button></p>
-    <p class="muted">版 12/20a(歯を足すと位置の言葉を外す)</p>
+    <p class="muted">版 12/20b(Haikuの歯の番号を記号に直す)</p>
   </div>
 </dialog>
 
@@ -1408,7 +1408,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 addEventListener("pagehide", () => evSave(true));
 
 // ---- 比べる用:同じ話した内容を、もう一方のAIでもまとめて見比べる(押したときだけ) ----
-const KEY_NAME = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku(歯は文字)" };
+const KEY_NAME = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 let views = {}, shownKey = null; // views[opus/sonnet] = { sections, meta }。shownKey = 表示中のAI
 const keyOfMeta = (m) => (m && /Opus/.test(m.model || "") ? "opus" : m && /Haiku/.test(m.model || "") ? "haiku" : "sonnet");
 function renderCmp() {
@@ -1530,6 +1530,8 @@ async function run(key, trigger = "ふつう") {
     summaryRuns.push(data.yen);
     const model = "Claude " + String(data.label).replace(/\s*\(.*\)\s*$/, ""), wait = (Date.now() - t0) / 1000;
     const meta = { stt: transcribeYen, sttName, model, style: data.style || settings.style, length: data.length || settings.length, yen: data.yen, sec: data.sec, wait, runs: summaryRuns.slice() }, sections = parseSoap(data.text);
+    const hk = key === "haiku" ? haikuTeeth(sections) : null; // 2026-12-20 Haiku は歯の番号を文字で書くので、アプリで記号に直す
+    if (hk) Object.assign(sections, hk.sections);
     views[key] = { sections, meta }; shownKey = key;
     const c = evNow();
     if (c) {
@@ -1537,7 +1539,8 @@ async function run(key, trigger = "ふつう") {
       c.runs.push({ at: Date.now(), key, label: data.label || "", actual: data.actual || "", trigger, style: data.style || settings.style, length: data.length || settings.length, input: text, raw: data.text, yen: data.yen, sec: data.sec, wait, tokens: data.tokens || null, promptVer: data.promptVer || "", stop: data.stop || "" });
     }
     showResult(sections, meta);
-    if (autoFixTeeth()) views[key].sections = curSections();
+    if (hk) showHaikuTeeth(hk, key, meta);
+    else if (autoFixTeeth()) views[key].sections = curSections();
     putHistory();
     setStatus("できました。内容を確認してからコピーしてください");
     saveLast();
@@ -1922,6 +1925,61 @@ $("toothWarn").onclick = (e) => {
   replaceTooth(from, to, null);
 };
 
+// ---- Haiku の歯の番号を記号に直す(2026-12-20)。AIは使わない ----
+// Haiku は「右下7番」「右上5・6番」のように文字で書く(prompt/teeth-words.md)。上下・左右がそろっていれば記号にする。
+// 「右5番」「右下7番の上の歯」のように上下が分からないものは文字のまま残し、確認欄に「部位の発言なし」として回す(歯を選んで入れられる)
+const HK_D = "[1-8](?![0-9]|日|ミリ|mm|ｍｍ|回|本|時|分|年|週|ヶ|か月|カ月|ケ月|月|歳|度|%|％|万|千|百|円|秒|cm|センチ|錠|mg)";
+const HK_RE = new RegExp(`(右上|左上|右下|左下)の?((?:${HK_D}(?:番目?)?(?:の歯)?\\s*(?:と|、|・|,|，|〜|~|-|から)\\s*(?:の)?\\s*)*${HK_D})(番目?(?:の歯)?)?`, "g");
+const HK_AMB = /(?<![上下])(?:右|左)の?[1-8]番目?(?:の歯)?|(?:右上|左上|右下|左下)の?[1-8]番目?の(?:上|下)の歯/g;
+function haikuTeethLine(line, list) {
+  const z = line.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  return z.replace(HK_RE, (all, w, nums, tail, off) => {
+    const after = z.slice(off + all.length);
+    if (/^の(上|下)の歯/.test(after) || !tail && /^[番目]/.test(after)) return all; // 「右下7番の上の歯」は直さない
+    const q = w === "右上" ? "UR" : w === "左上" ? "UL" : w === "右下" ? "LR" : "LL", ns = [];
+    const parts = nums.split(/\s*(と|、|・|,|，|〜|~|-|から)\s*(?:の)?\s*/);
+    for (let i = 0; i < parts.length; i += 2) {
+      const n = +(parts[i].match(/[1-8]/) || [0])[0], sep = parts[i - 1];
+      if (sep && /〜|~|-|から/.test(sep) && ns.length) { const a = ns[ns.length - 1]; for (let v = a + (n > a ? 1 : -1); n > a ? v <= n : v >= n; v += n > a ? 1 : -1) ns.push(v); }
+      else ns.push(n);
+    }
+    if (!ns.length || ns.some((n) => !n)) return all;
+    const to = [...new Set(ns)].map((n) => fmtTooth(q, n)).join(" ");
+    list.push({ from: all.trim(), to });
+    return to;
+  });
+}
+function haikuTeeth(sections) {
+  const list = [], amb = [], out = {};
+  for (const k of [...KEYS, "確認"]) out[k] = (sections[k] || "").split("\n").map((l) => haikuTeethLine(l, list)).join("\n");
+  // 上下が分からない言い方は、確認欄に「部位の発言なし」で回す(同じ言葉がもう確認欄にあれば足さない)
+  const add = [];
+  for (const k of KEYS) for (const line of out[k].split("\n")) for (const m of line.matchAll(HK_AMB)) {
+    if (amb.some((a) => a.w === m[0]) || out.確認.includes(m[0])) continue;
+    amb.push({ k, w: m[0] });
+    const tgt = line.replace(/^\s*[・\-]\s*/, "").replace(/[〘〙]/g, "").slice(0, 10);
+    add.push(`・${k} 「${m[0]}」の上下の部位の発言なし[対象:${tgt}]`);
+  }
+  if (add.length) out.確認 = (out.確認.trim() === "なし" || !out.確認.trim() ? "" : out.確認.trim() + "\n") + add.join("\n");
+  return list.length || amb.length ? { sections: out, before: { ...sections }, list, amb } : null;
+}
+function showHaikuTeeth(hk, key, meta) {
+  const box = $("toothAuto"), agg = [];
+  for (const v of hk.list) { const e = agg.find((a) => a.from === v.from && a.to === v.to); if (e) e.n++; else agg.push({ ...v, n: 1 }); }
+  box.innerHTML = (agg.length ? `<b>歯の番号を記号にしました(Haiku)</b><ul>` + agg.map((v) => `<li>${esc(v.from)} → <b>${esc(v.to)}</b>${v.n > 1 ? `(${v.n}か所)` : ""}</li>`).join("") + `</ul>` : "") +
+    (hk.amb.length ? `<div>上下が分からないので文字のまま:${hk.amb.map((a) => `「${esc(a.w)}」`).join("")}(確認欄から歯を選べます)</div>` : "") +
+    (agg.length ? `<button data-hkundo>↩ 文字に戻す</button>` : "");
+  box.hidden = false;
+  box.onclick = (e) => {
+    if (!e.target.closest("[data-hkundo]")) return;
+    box.onclick = null;
+    views[key].sections = hk.before; showResult(hk.before, meta);
+    evLog("edits", { kind: "haikuTeethUndo" }); saveLast(); toast("歯の番号を文字に戻しました");
+  };
+  for (const s of allTeethSpans()) if (agg.some((v) => v.to.split(" ").includes(s.textContent))) s.classList.add("flash");
+  evLog("edits", { kind: "haikuTeeth", list: agg.map(({ from, to, n }) => ({ from, to, n })), amb: hk.amb.map((a) => a.w) });
+}
+
 // ---- 歯の番号の自動直し(2026-12-04)。AIは使わない ----
 // まとめた直後に1回だけ。向き(右上・左上・右下・左下)だけが違う間違いを直す:
 //  ①同じ行に「右下7番」と文字があるのに記号が ┌7 → 7┐
@@ -1965,7 +2023,7 @@ function autoFixTeeth() {
   checkTeeth();
   return true;
 }
-$("toothAuto").onclick = (e) => {
+$("toothAuto").addEventListener("click", (e) => {
   if (!e.target.closest("[data-autoundo]") || !autoFix) return;
   const same = KEYS.every((k) => getMarked(k) === autoFix.after[k]);
   if (same) for (const k of KEYS) setBox(k, autoFix.before[k]);
@@ -1975,7 +2033,7 @@ $("toothAuto").onclick = (e) => {
   if (shownKey && views[shownKey]) views[shownKey].sections = curSections();
   checkTeeth(); saveLast();
   toast("歯の番号を元に戻しました");
-};
+});
 
 // 歯の番号を入れ替える。only={k, idx} ならその1か所だけ、null なら同じ歯式を全部
 function replaceTooth(from, to, only) {
@@ -2236,7 +2294,7 @@ $("saveSettings").onclick = () => { settings = { pass: $("pass").value, api: $("
 
 // ---- まとめのAI・文字起こしの切り替え(画面と⚙設定で同じ値。この端末に覚える。2026-11-15 節約スイッチから3つの選択に) ----
 // Opus 以外は「💰節約」。Sonnet は長い会話で歯の番号を取り違えたことがあるので注意を出す
-const AI_NOTE = { opus: "精度重視", sonnet: "歯の番号をよく確認してください", haiku: "Haiku・用語だけ・歯の番号は「右下6番」のように文字で。抜けがないか確認してください" };
+const AI_NOTE = { opus: "精度重視", sonnet: "歯の番号をよく確認してください", haiku: "Haiku・用語だけ。歯の番号はアプリが記号に直します(上下が分からない所は確認欄へ)。抜けがないか確認してください" };
 function renderAiPick() {
   const m = settings.model || "opus", eco = m !== "opus";
   document.querySelectorAll("#aiSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === m));
